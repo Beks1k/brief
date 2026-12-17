@@ -1,0 +1,69 @@
+import { getSupabaseAnon, getSupabaseAdmin, json, readJson, getAdminEmails, getMaintenance } from './_supabase.js';
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+
+  try {
+    const body = await readJson(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (!email || !password) return json(res, 400, { error: 'Введите email и пароль.' });
+
+    const anon = getSupabaseAnon();
+    const { data, error } = await anon.auth.signInWithPassword({ email, password });
+    if (error || !data?.session || !data?.user) {
+      return json(res, 401, { error: 'Неверный email или пароль.' });
+    }
+
+    const admin = getSupabaseAdmin();
+    const user = data.user;
+    const isAdmin = getAdminEmails().includes(email);
+
+    let { data: profile } = await admin
+      .from('profiles')
+      .select('id, name, class_key, role, status, review_reason')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (!profile) {
+      profile = {
+        id: user.id,
+        name: user.user_metadata?.name || (isAdmin ? 'Admin' : 'User'),
+        class_key: user.user_metadata?.class_key || '7a',
+        role: isAdmin ? 'admin' : 'user',
+        status: 'active',
+        review_reason: null
+      };
+      await admin.from('profiles').upsert(profile);
+    } else if (isAdmin && profile.role !== 'admin') {
+      await admin.from('profiles').update({ role: 'admin' }).eq('id', user.id);
+      profile.role = 'admin';
+    }
+
+    const maintenance = await getMaintenance(admin);
+    if (maintenance.enabled && profile.role !== 'admin') {
+      return json(res, 403, { error: 'maintenance', maintenance });
+    }
+
+    if (profile.status === 'banned') {
+      return json(res, 403, { error: 'Аккаунт заблокирован. Обратитесь к администратору.' });
+    }
+
+    return json(res, 200, {
+      ok: true,
+      token: data.session.access_token,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: profile.name || '',
+        class_key: profile.class_key || '',
+        role: profile.role || 'user',
+        status: profile.status || 'active'
+      },
+      maintenance
+    });
+  } catch (e) {
+    return json(res, 500, { error: e.message || 'Server error' });
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "brief-sl165",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Brief - school schedule and mini games for SL165",
+  "scripts": {
+    "start": "npx serve ."
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1"
+  }
+}
