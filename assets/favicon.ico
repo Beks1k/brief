@@ -1,0 +1,25 @@
+
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 128 128"
+     fill="none">
+
+  <rect x="5" y="5" width="118" height="118"
+        rx="29" fill="#F4F0E7"/>
+
+  <path d="M39 25H67C84 25 94 34 94 48
+           C94 58 88 64 79 67
+           C91 69 99 77 99 89
+           C99 105 87 112 69 112H39V25Z"
+        fill="#17243B"/>
+
+  <path d="M55 39H66C75 39 80 43 80 50
+           C80 57 75 61 66 61H55V39Z"
+        fill="#F4F0E7"/>
+
+  <path d="M55 74H68C78 74 84 78 84 87
+           C84 95 78 99 68 99H55V74Z"
+        fill="#F4F0E7"/>
+
+  <circle cx="29" cy="28" r="5" fill="#E77B50"/>
+
+</svg>
