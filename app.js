@@ -1734,6 +1734,15 @@
     `;
   }
 
+  // Update only the announcement banner node so fetching announcements never
+  // rebuilds the whole page (which looked like an unexpected reload).
+  function updateAnnouncementsInPlace() {
+    if (!state.user || state.route === 'auth' || state.route === 'admin') return;
+    const slot = document.getElementById('announcements-slot');
+    if (!slot) return;
+    slot.innerHTML = renderAnnouncementsBanner();
+  }
+
   function renderMaintenancePage() {
     return `
       <div class="page page-maintenance">
@@ -1789,9 +1798,9 @@
       case 'profile': html = renderProfilePage(); break;
       default: html = renderDashboard(); break;
     }
-    // announcements banner on main app pages
+    // announcements banner on main app pages (own slot for targeted updates)
     if (state.user && !['auth','admin'].includes(state.route)) {
-      html = renderAnnouncementsBanner() + html;
+      html = `<div id="announcements-slot">${renderAnnouncementsBanner()}</div>` + html;
     }
     root.innerHTML = html;
 
@@ -1824,7 +1833,7 @@
       render({ scroll: true });
       if (newRoute === 'leaderboard') loadLeaderboard();
       if (newRoute === 'admin' && state.user && state.user.role === 'admin') loadAdminUsers();
-      if (state.user && newRoute !== 'auth') loadAnnouncements().then(() => { if (state.route === newRoute) render(); });
+      if (state.user && newRoute !== 'auth') loadAnnouncements();
     }
   }
 
@@ -1846,6 +1855,24 @@
   }
   function clearAuth() {
     try { localStorage.removeItem(AUTH_TOKEN_KEY); localStorage.removeItem(AUTH_USER_KEY); } catch(e) {}
+  }
+  // Full client-side logout: token AND in-memory user must be cleared together,
+  // otherwise the UI still behaves as logged-in until a page reload.
+  function logout() {
+    clearAuth();
+    state.user = null;
+    state.authChecked = true;
+    state.announcements = [];
+    state.maintenance = { enabled: false, message: '' };
+    authState.mode = 'login';
+    authState.loading = false;
+    authState.error = null;
+    authState.success = null;
+    window.location.hash = '#/auth';
+    state.route = 'auth';
+    updateAuthFooter();
+    if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
+    render({ scroll: true });
   }
   function getAuth() { return loadAuth(); }
 
@@ -1908,6 +1935,7 @@
     try {
       const data = await apiFetch('/api/announcements', { method: 'GET' });
       state.announcements = data.announcements || [];
+      updateAnnouncementsInPlace();
     } catch (e) {
       // ignore; announcements are non-critical
     }
@@ -2309,11 +2337,7 @@
       }
 
       if (target.closest('#logoutBtn')) {
-        clearAuth();
-        updateAuthFooter();
-        authState.error = null;
-        authState.success = null;
-        render();
+        logout();
         return;
       }
 
