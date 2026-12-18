@@ -1,21 +1,10 @@
 import { json, readJson, getAuthedProfile, getMaintenance } from './_supabase.js';
-
-const GAMES = {
-  reaction: { better: 'lower', min: 80, max: 5000 }, // ms
-  memory: { better: 'higher', min: 1, max: 12 },      // level
-  target: { better: 'higher', min: 1, max: 400 },     // score
-  number_logic: { better: 'higher', min: 0, max: 150 },   // points, 15 questions
-  math_rush: { better: 'higher', min: 0, max: 2000 },    // points, 60 seconds
-  word_scramble: { better: 'higher', min: 0, max: 150 },  // points, 10 words
-  pattern_finder: { better: 'higher', min: 0, max: 150 }, // points, 15 questions
-};
-
-function isSuspicious(game, value) {
-  if (game === 'reaction') return value < 120; // unrealistically fast
-  if (game === 'memory') return value > 10;
-  if (game === 'target') return value > 220;
-  return false;
-}
+import {
+  GAMES,
+  isSuspicious,
+  evaluateReceipt,
+  silentBan,
+} from './_score-guard.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
@@ -37,23 +26,21 @@ export default async function handler(req, res) {
     }
 
     const body = await readJson(req);
-    const game = String(body.game || '').trim();
-    const value = Number(body.value);
-    const config = GAMES[game];
-    if (!config) return json(res, 400, { error: 'Неизвестная игра.' });
-    if (!Number.isFinite(value) || value < config.min || value > config.max) {
-      return json(res, 400, { error: 'Некорректный результат.' });
+
+    // The signed receipt is the authoritative score. If the client changed the
+    // value/game in the request, the receipt no longer matches and moderation
+    // happens silently: the attacker gets a normal-looking success response.
+    const verdict = evaluateReceipt(body, user.id);
+    if (!verdict.ok) {
+      await silentBan(admin, user.id, verdict.reason);
+      return json(res, 200, { ok: true, updated: false });
     }
 
-    const suspicious = isSuspicious(game, value);
-    if (suspicious) {
-      // Silent moderation: ban and send to review queue for admin (no client signal).
-      await admin.from('profiles').update({
-        status: 'banned',
-        review_reason: `Подозрительный результат: ${game} = ${value}`
-      }).eq('id', user.id);
+    const { game, value } = verdict;
+    const config = GAMES[game];
 
-      // Return generic success-shaped response so the client does not reveal moderation.
+    if (isSuspicious(game, value)) {
+      await silentBan(admin, user.id, `Подозрительный результат: ${game} = ${value}`);
       return json(res, 200, { ok: true, updated: false });
     }
 
@@ -86,16 +73,19 @@ export default async function handler(req, res) {
       updated_at: new Date().toISOString(),
     };
 
-    let error;
-    if (existing) {
-      ({ error } = await admin.from('scores').update(payload).eq('id', existing.id));
-    } else {
-      ({ error } = await admin.from('scores').insert(payload));
-    }
+    const { error } = existing
+      ? await admin.from('scores').update(payload).eq('id', existing.id)
+      : await admin.from('scores').insert(payload);
 
-    if (error) return json(res, 500, { error: error.message });
+    if (error) {
+      console.error('[scores] database error:', error.message);
+      return json(res, 500, { error: 'Не удалось сохранить результат.' });
+    }
     return json(res, 200, { ok: true, updated: true, best_value: value });
   } catch (e) {
-    return json(res, 500, { error: e.message || 'Server error' });
+    // Always answer with our own JSON shape, never let the runtime emit the
+    // generic Vercel 500 envelope.
+    console.error('[scores] unexpected error:', e && e.message ? e.message : e);
+    return json(res, 500, { error: 'Внутренняя ошибка сервера.' });
   }
 }

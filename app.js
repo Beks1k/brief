@@ -3140,9 +3140,16 @@
     const auth = getAuth();
     if (!auth.token || !state.user) return { skipped: true, reason: 'not-auth' };
     try {
+      // The server signs a short-lived receipt for the earned score. The receipt
+      // is authoritative: changing `value` in the final request is detected and
+      // silently moderated instead of being saved.
+      const signed = await apiFetch('/api/score-token', {
+        method: 'POST',
+        body: JSON.stringify({ game, value })
+      });
       await apiFetch('/api/scores', {
         method: 'POST',
-        body: JSON.stringify({ game, value, classKey: getEffectiveClass() })
+        body: JSON.stringify({ game, value, token: signed.token, classKey: getEffectiveClass() })
       });
       return { ok: true };
     } catch (e) {
