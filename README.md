@@ -60,6 +60,18 @@ create table if not exists public.scores (
 
 create index if not exists scores_game_value_idx on public.scores (game, best_value);
 
+-- Одноразовые квитанции на результаты. ОБЯЗАТЕЛЬНО для /api/score-token и /api/scores:
+create table if not exists public.score_tokens (
+  nonce text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  game text not null,
+  value integer not null,
+  created_at timestamptz not null default now(),
+  consumed_at timestamptz
+);
+
+create index if not exists score_tokens_user_created_idx on public.score_tokens (user_id, created_at);
+
 -- Если таблица scores уже была создана для трёх старых игр, обновите ограничение:
 -- alter table public.scores drop constraint if exists scores_game_check;
 -- alter table public.scores add constraint scores_game_check
@@ -80,6 +92,7 @@ create table if not exists public.app_settings (
 
 alter table public.profiles enable row level security;
 alter table public.scores enable row level security;
+alter table public.score_tokens enable row level security;
 alter table public.announcements enable row level security;
 alter table public.app_settings enable row level security;
 ```
@@ -120,9 +133,17 @@ alter table public.app_settings enable row level security;
 
 ### 6) Защита результатов
 
-Клиент сначала вызывает `POST /api/score-token` с `{ game, value }` и получает короткоживущую (5 минут) подписанную квитанцию. Затем `POST /api/scores` отправляет `{ game, value, token }`. Сервер проверяет подпись и **использует значение из квитанции**, а не сырое поле запроса. Если подпись недействительна, истекла или `value`/`game` не совпадают с квитанцией, аккаунт молча переводится в статус `banned` с причиной в `review_reason`, а клиенту возвращается обычный ответ `{"ok":true}` — без какого-либо сигнала об ошибке. Дополнительно молча блокируются явно невозможные результаты (например, `reaction < 120`, `target > 220`).
+Клиент сначала вызывает `POST /api/score-token` с `{ game, value }` и получает короткоживущую (5 минут) подписанную квитанцию. Квитанция содержит случайный `nonce`, который сервер записывает в `public.score_tokens` вместе с игрой и значением. Затем `POST /api/scores` отправляет `{ game, value, token }`. Сервер:
 
-Ограничение: подпись защищает финальный запрос `/api/scores`. Если подменить значение уже в запросе `/api/score-token`, сервер выдаст квитанцию для подменённого значения — такую подмену встроенная проверка не различает.
+1. Проверяет подпись HMAC-SHA256 (постоянное время сравнения), срок действия, привязку к пользователю/игре/значению, диапазон и `isSuspicious()` — всё это внутри `evaluateReceipt()`.
+2. Атомарно помечает `nonce` как использованный (`consumeReceipt()`). Повторная отправка той же квитанции не находит строку и трактуется как подмена.
+3. Использует значение **из квитанции**, а не сырое поле запроса.
+
+При любой подмене аккаунт молча переводится в `banned` с причиной в `review_reason`, а клиент получает обычный `{"ok":true}`. `silentBan()` перечитывает обновлённую строку и проверяет, что `status='banned'` и причина действительно сохранены; при ошибке БД возвращается `500`, а не ложный успех.
+
+Подпись требует непустого секрета: `SCORE_SIGNING_SECRET` (минимум 16 символов) или, для совместимости, `SUPABASE_SERVICE_ROLE_KEY`. Если секрет отсутствует, оба endpoint отвечают `500` и результаты не сохраняются. Запрос квитанций ограничен 30 в минуту на пользователя.
+
+**Остаточный риск:** HMAC и одноразовый nonce доказывают целостность и подлинность квитанции, но не доказывают, что очки заработаны честно — клиент сообщает значение при запросе квитанции. Подменив значение в `/api/score-token`, нельзя отличить от честного результата без серверной логики самих игр. Дополнительные меры: range-проверки, `isSuspicious()`, лимит запросов и ручная проверка администратором (`review_reason`). Для полной гарантии нужно выполнять игровую логику на сервере.
 
 ## Важно
 

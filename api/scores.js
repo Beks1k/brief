@@ -1,8 +1,9 @@
 import { json, readJson, getAuthedProfile, getMaintenance } from './_supabase.js';
 import {
   GAMES,
-  isSuspicious,
+  ensureSigningSecret,
   evaluateReceipt,
+  consumeReceipt,
   silentBan,
 } from './_score-guard.js';
 
@@ -10,6 +11,13 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
 
   try {
+    try {
+      ensureSigningSecret();
+    } catch (e) {
+      console.error('[scores] signing secret unavailable:', e.message);
+      return json(res, 500, { error: 'Сервер не настроен для подписи результатов.' });
+    }
+
     const auth = await getAuthedProfile(req);
     if (auth.error) return json(res, auth.status || 401, { error: 'Нужно войти в аккаунт.' });
     const { admin, user, profile } = auth;
@@ -27,22 +35,25 @@ export default async function handler(req, res) {
 
     const body = await readJson(req);
 
-    // The signed receipt is the authoritative score. If the client changed the
-    // value/game in the request, the receipt no longer matches and moderation
-    // happens silently: the attacker gets a normal-looking success response.
+    // Signature, user/game/value binding, range and suspicious-score checks all
+    // live in the validation function. On any failure the account is banned
+    // silently and the client still sees a normal-looking success response.
     const verdict = evaluateReceipt(body, user.id);
     if (!verdict.ok) {
       await silentBan(admin, user.id, verdict.reason);
       return json(res, 200, { ok: true, updated: false });
     }
 
-    const { game, value } = verdict;
-    const config = GAMES[game];
-
-    if (isSuspicious(game, value)) {
-      await silentBan(admin, user.id, `Подозрительный результат: ${game} = ${value}`);
+    // The nonce is single-use: a replayed receipt is rejected even if its
+    // signature is valid and it has not expired yet.
+    const consumed = await consumeReceipt(admin, verdict, user.id);
+    if (!consumed) {
+      await silentBan(admin, user.id, 'Подозрительный результат: повторное использование квитанции');
       return json(res, 200, { ok: true, updated: false });
     }
+
+    const { game, value } = verdict;
+    const config = GAMES[game];
 
     const { data: existing } = await admin
       .from('scores')

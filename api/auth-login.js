@@ -50,6 +50,13 @@ export default async function handler(req, res) {
       });
     }
 
+    if (profile.status === 'review' && profile.role === 'teacher') {
+      return json(res, 403, {
+        error: 'pending',
+        message: 'Аккаунт учителя ожидает подтверждения администратором.'
+      });
+    }
+
     if (profile.status === 'banned') {
       return json(res, 403, {
         error: 'banned',

@@ -27,6 +27,21 @@ export default async function handler(req, res) {
       return json(res, 200, { ok: true });
     }
 
+    if (action === 'approve_teacher') {
+      const userId = String(body.userId || '');
+      if (!userId) return json(res, 400, { error: 'Missing userId' });
+      const { data, error } = await admin
+        .from('profiles')
+        .update({ status: 'active', review_reason: null })
+        .eq('id', userId)
+        .eq('role', 'teacher')
+        .select('id')
+        .maybeSingle();
+      if (error) return json(res, 500, { error: error.message });
+      if (!data) return json(res, 404, { error: 'Заявка учителя не найдена.' });
+      return json(res, 200, { ok: true });
+    }
+
     if (action === 'reset_password') {
       const userId = String(body.userId || '');
       const password = String(body.password || '');

@@ -9,14 +9,18 @@ export default async function handler(req, res) {
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const classKey = String(body.classKey || '').trim();
+    const isTeacher = String(body.accountType || 'student').trim().toLowerCase() === 'teacher';
 
     if (!name || name.length < 2) return json(res, 400, { error: 'Введите имя (минимум 2 символа).' });
     if (!email || !email.includes('@')) return json(res, 400, { error: 'Введите корректный email.' });
     if (password.length < 6) return json(res, 400, { error: 'Пароль должен быть не короче 6 символов.' });
-    if (!classKey) return json(res, 400, { error: 'Выберите класс.' });
+    if (!isTeacher && !classKey) return json(res, 400, { error: 'Выберите класс.' });
 
     const admin = getSupabaseAdmin();
-    const role = getAdminEmails().includes(email) ? 'admin' : 'user';
+    // Teacher accounts are created inactive and must be confirmed by an admin.
+    const role = isTeacher ? 'teacher' : (getAdminEmails().includes(email) ? 'admin' : 'user');
+    const status = isTeacher ? 'review' : 'active';
+    const reviewReason = isTeacher ? 'Ожидает подтверждения администратором' : null;
 
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
@@ -39,14 +43,24 @@ export default async function handler(req, res) {
     const { error: profileError } = await admin.from('profiles').upsert({
       id: userId,
       name,
-      class_key: classKey,
+      class_key: classKey || 'teacher',
       role,
-      status: 'active',
-      review_reason: null
+      status,
+      review_reason: reviewReason
     });
 
     if (profileError) {
       return json(res, 500, { error: 'Аккаунт создан, но профиль не сохранён: ' + profileError.message });
+    }
+
+    // Teachers cannot log in until an admin confirms the account.
+    if (isTeacher) {
+      return json(res, 200, {
+        ok: true,
+        token: null,
+        user: { id: userId, email, name, class_key: classKey || 'teacher', role, status },
+        message: 'Заявка учителя создана. Вход станет доступен после подтверждения администратором.'
+      });
     }
 
     // Sign in to return an access token

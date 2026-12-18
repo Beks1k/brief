@@ -103,6 +103,15 @@ export async function requireAdmin(req) {
   return auth;
 }
 
+export async function requireTeacher(req) {
+  const auth = await getAuthedProfile(req);
+  if (auth.error) return auth;
+  if (auth.profile.role !== 'teacher' && auth.profile.role !== 'admin') {
+    return { error: 'Forbidden', status: 403 };
+  }
+  return auth;
+}
+
 export async function getMaintenance(admin) {
   const { data } = await admin
     .from('app_settings')
