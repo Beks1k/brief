@@ -14,8 +14,14 @@ export default async function handler(req, res) {
       const userId = String(body.userId || '');
       if (!userId) return json(res, 400, { error: 'Missing userId' });
       const status = action === 'ban_user' ? 'banned' : 'active';
-      const patch = { status, review_reason: action === 'clear_review' ? null : undefined };
-      if (action === 'unban_user') patch.review_reason = null;
+      const patch = { status };
+      if (action === 'ban_user') {
+        const reason = String(body.reason || '').trim().slice(0, 500);
+        if (!reason) return json(res, 400, { error: 'Укажите причину блокировки.' });
+        patch.review_reason = reason;
+      } else if (action === 'unban_user' || action === 'clear_review') {
+        patch.review_reason = null;
+      }
       const { error } = await admin.from('profiles').update(patch).eq('id', userId);
       if (error) return json(res, 500, { error: error.message });
       return json(res, 200, { ok: true });

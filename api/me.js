@@ -16,7 +16,10 @@ export default async function handler(req, res) {
     }
 
     if (profile.status === 'banned') {
-      return json(res, 403, { error: 'banned' });
+      return json(res, 403, {
+        error: 'banned',
+        reason: profile.review_reason || 'Причина не указана. Обратитесь к администратору.'
+      });
     }
 
     return json(res, 200, {

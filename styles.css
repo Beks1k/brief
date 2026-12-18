@@ -2074,3 +2074,11 @@ body.is-auth .app { min-height: 100vh; }
   .word-letter { width: 32px; height: 38px; font-size: 17px; }
 }
 .admin-table { min-width: 980px; }
+
+/* Blocked / maintenance / ban screen */
+.blocked-panel { border-left: 4px solid #B8403A; }
+.blocked-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted); margin-bottom: 8px; }
+.blocked-reason {
+  font-size: 16px; color: var(--ink); line-height: 1.6; white-space: pre-wrap;
+  background: #FBF3F2; border: 1px solid #ECD7D4; border-radius: 6px; padding: 14px 16px;
+}

@@ -30,7 +30,10 @@ export default async function handler(req, res) {
       return json(res, 403, { error: 'maintenance', maintenance });
     }
     if (profile.status === 'banned') {
-      return json(res, 403, { error: 'Аккаунт заблокирован.' });
+      return json(res, 403, {
+        error: 'banned',
+        reason: profile.review_reason || 'Причина не указана. Обратитесь к администратору.'
+      });
     }
 
     const body = await readJson(req);

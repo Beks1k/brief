@@ -43,11 +43,19 @@ export default async function handler(req, res) {
 
     const maintenance = await getMaintenance(admin);
     if (maintenance.enabled && profile.role !== 'admin') {
-      return json(res, 403, { error: 'maintenance', maintenance });
+      return json(res, 403, {
+        error: 'maintenance',
+        message: 'Приложение временно заблокировано администратором.',
+        maintenance
+      });
     }
 
     if (profile.status === 'banned') {
-      return json(res, 403, { error: 'Аккаунт заблокирован. Обратитесь к администратору.' });
+      return json(res, 403, {
+        error: 'banned',
+        message: 'Аккаунт заблокирован.',
+        reason: profile.review_reason || 'Причина не указана. Обратитесь к администратору.'
+      });
     }
 
     return json(res, 200, {

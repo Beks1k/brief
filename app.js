@@ -64,6 +64,7 @@
     authChecked: false,
     user: null, // {id,email,name,class_key,role,status}
     maintenance: { enabled: false, message: '' },
+    blocked: null, // { kind: 'maintenance' | 'ban', reason: string }
     announcements: [],
     adminUsers: [],
     adminLoading: false,
@@ -244,7 +245,7 @@
     const o = Object.assign({
       title: '', message: '', mode: 'confirm', value: '',
       placeholder: '', confirmText: 'OK', cancelText: 'Отмена',
-      danger: false, minLength: 0
+      danger: false, minLength: 0, inputType: 'password'
     }, options || {});
 
     return new Promise((resolve) => {
@@ -254,8 +255,9 @@
         root.id = 'modal-root';
         document.body.appendChild(root);
       }
+      const inputType = o.inputType === 'text' ? 'text' : 'password';
       const inputHtml = o.mode === 'prompt' ? `
-        <input class="field-input" id="dialogInput" type="password" value="${escapeHtml(o.value)}" placeholder="${escapeHtml(o.placeholder)}" autocomplete="off">
+        <input class="field-input" id="dialogInput" type="${inputType}" value="${escapeHtml(o.value)}" placeholder="${escapeHtml(o.placeholder)}" autocomplete="off">
       ` : '';
       root.innerHTML = `
         <div class="dialog-backdrop" id="dialogBackdrop">
@@ -2684,11 +2686,39 @@
     slot.innerHTML = renderAnnouncementsBanner();
   }
 
-  function renderMaintenancePage() {
+  function renderBlockedPage(info) {
+    const blocked = info || { kind: 'maintenance', reason: '' };
+    const isBan = blocked.kind === 'ban';
+    const title = isBan ? 'Аккаунт заблокирован' : 'Приложение заблокировано';
+    const lead = isBan
+      ? 'Ваш аккаунт заблокирован администратором.'
+      : 'Приложение временно заблокировано администратором.';
+    const reason = blocked.reason || (isBan
+      ? 'Причина не указана. Обратитесь к администратору.'
+      : 'Включён режим обслуживания. Попробуйте позже.');
+    const note = isBan
+      ? 'Если вы считаете блокировку ошибочной, обратитесь к администратору.'
+      : 'Если вы администратор, войдите под админ-аккаунтом, чтобы отключить режим обслуживания.';
+
     return `
       <div class="page page-maintenance">
-        ${renderPageHeader('Сервис', 'Технические работы', state.maintenance.message || 'Приложение временно недоступно. Попробуйте позже.', renderMetaDate())}
-        <div class="panel"><div class="panel-body"><p class="empty-text" style="max-width:none;">Если вы администратор, войдите под админ-аккаунтом, чтобы отключить режим обслуживания.</p></div></div>
+        ${renderPageHeader('Доступ закрыт', title, lead, renderMetaDate())}
+        <div class="panel blocked-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">${title}</h2>
+              <p class="panel-subtitle">${lead}</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <p class="blocked-label">Причина блокировки</p>
+            <p class="blocked-reason">${escapeHtml(reason)}</p>
+            <p class="field-hint">${note}</p>
+            <div class="form-actions" style="margin-top: 18px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="blockedDismissBtn">Попробовать другой аккаунт</button>
+            </div>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -2714,6 +2744,10 @@
       root.innerHTML = `<div class="page"><div class="panel"><div class="panel-body"><p class="empty-text" style="max-width:none;">Загрузка…</p></div></div></div>`;
       return;
     }
+    if (state.blocked) {
+      root.innerHTML = renderBlockedPage(state.blocked);
+      return;
+    }
     if (!state.user && !publicRoute) {
       window.location.hash = '#/auth';
       return;
@@ -2722,7 +2756,7 @@
       // noop
     }
     if (state.maintenance.enabled && state.user && state.user.role !== 'admin' && state.route !== 'auth' && state.route !== 'profile') {
-      root.innerHTML = renderMaintenancePage();
+      root.innerHTML = renderBlockedPage({ kind: 'maintenance', reason: state.maintenance.message || '' });
       return;
     }
 
@@ -2815,6 +2849,7 @@
     state.authChecked = true;
     state.announcements = [];
     state.maintenance = { enabled: false, message: '' };
+    state.blocked = null;
     authState.mode = 'login';
     authState.loading = false;
     authState.error = null;
@@ -2839,11 +2874,20 @@
       const err = new Error((data && data.error) || 'Ошибка запроса');
       err.status = res.status;
       err.data = data;
-      // If session became invalid/banned, force local logout.
-      if (res.status === 401 || (res.status === 403 && data && (data.error === 'banned' || data.error === 'Аккаунт заблокирован.'))) {
+      // If session became invalid/banned or maintenance is on, force local logout and show the reason.
+      const isBlockedError = res.status === 403 && data && (
+        data.error === 'banned' || data.error === 'maintenance' || data.error === 'Аккаунт заблокирован.'
+      );
+      if (res.status === 401 || isBlockedError) {
         clearAuth();
         state.user = null;
         state.authChecked = true;
+        if (data && data.error === 'banned') {
+          state.blocked = { kind: 'ban', reason: data.reason || 'Причина не указана. Обратитесь к администратору.' };
+        } else if (data && data.error === 'maintenance') {
+          state.maintenance = data.maintenance || state.maintenance;
+          state.blocked = { kind: 'maintenance', reason: (data.maintenance && data.maintenance.message) || '' };
+        }
         updateAuthFooter();
         if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
         if (state.route !== 'auth') window.location.hash = '#/auth';
@@ -2863,6 +2907,7 @@
     try {
       const data = await apiFetch('/api/me', { method: 'GET' });
       state.user = data.user;
+      state.blocked = null;
       state.maintenance = data.maintenance || { enabled: false, message: '' };
       if (state.user && state.user.class_key) {
         state.selectedClass = state.user.class_key;
@@ -2874,6 +2919,9 @@
     } catch (e) {
       if (e && e.status === 403 && e.data && e.data.maintenance) {
         state.maintenance = e.data.maintenance;
+        state.blocked = { kind: 'maintenance', reason: e.data.maintenance.message || '' };
+      } else if (e && e.status === 403 && e.data && e.data.error === 'banned') {
+        state.blocked = { kind: 'ban', reason: e.data.reason || 'Причина не указана. Обратитесь к администратору.' };
       }
       // apiFetch already clears invalid/banned sessions
       state.authChecked = true;
@@ -3291,6 +3339,15 @@
       const target = event.target;
       if (!(target instanceof Element)) return;
 
+      if (target.closest('#blockedDismissBtn')) {
+        state.blocked = null;
+        window.location.hash = '#/auth';
+        state.route = 'auth';
+        updateAuthFooter();
+        render({ scroll: true });
+        return;
+      }
+
       // In-page route links (data-route-link)
       const routeLink = target.closest('[data-route-link]');
       if (routeLink) {
@@ -3386,14 +3443,18 @@
         (async () => {
           try {
             if (action === 'ban') {
-              const ok = await showDialog({
+              const reason = await showDialog({
                 title: 'Блокировка пользователя',
-                message: `Забанить пользователя ${userName || ''}?`,
+                message: `Укажите причину блокировки пользователя ${userName || ''}. Пользователь увидит её при входе.`,
+                mode: 'prompt',
+                inputType: 'text',
+                placeholder: 'Например: нарушение правил',
                 confirmText: 'Забанить',
-                danger: true
+                danger: true,
+                minLength: 3
               });
-              if (!ok) return;
-              await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'ban_user', userId }) });
+              if (!reason) return;
+              await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'ban_user', userId, reason }) });
             } else if (action === 'unban') {
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'unban_user', userId }) });
             } else if (action === 'clear_review') {
@@ -3520,6 +3581,7 @@
             if (data.token && data.user) {
               saveAuth(data.token, data.user);
               state.user = data.user;
+              state.blocked = null;
               if (state.user.class_key) { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
               authState.loading = false;
               updateAuthFooter();
@@ -3539,6 +3601,7 @@
             const data = await apiFetch('/api/auth-login', { method: 'POST', body: JSON.stringify({ email, password }) });
             saveAuth(data.token, data.user);
             state.user = data.user;
+            state.blocked = null;
             state.maintenance = data.maintenance || { enabled: false, message: '' };
             if (state.user.class_key) { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
             authState.loading = false;
@@ -3552,6 +3615,17 @@
           }
         } catch (e) {
           authState.loading = false;
+          if (e && e.status === 403 && e.data && (e.data.error === 'maintenance' || e.data.error === 'banned')) {
+            state.maintenance = e.data.maintenance || state.maintenance;
+            state.blocked = {
+              kind: e.data.error === 'banned' ? 'ban' : 'maintenance',
+              reason: e.data.error === 'banned'
+                ? (e.data.reason || 'Причина не указана. Обратитесь к администратору.')
+                : ((e.data.maintenance && e.data.maintenance.message) || 'Включён режим обслуживания. Попробуйте позже.')
+            };
+            render({ scroll: true });
+            return;
+          }
           authState.error = e.message || 'Не удалось выполнить запрос.';
           render();
         }
