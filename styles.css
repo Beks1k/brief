@@ -339,6 +339,20 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   border-radius: var(--radius); min-height: 44px;
 }
 .field-input:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.password-field { position: relative; }
+.password-field .field-input { padding-right: 48px; }
+.password-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0;
+  background: transparent; border: 0; border-radius: var(--radius);
+  color: var(--ink-muted); cursor: pointer;
+}
+.password-toggle:hover { background: var(--accent-pale); color: var(--accent); }
+.password-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.password-toggle .icon-eye-off { display: none; }
+.password-toggle.is-visible .icon-eye { display: none; }
+.password-toggle.is-visible .icon-eye-off { display: block; }
 .field-hint { font-size: 13px; color: var(--ink-muted); margin-top: 6px; line-height: 1.5; }
 .form-message { padding: 12px 14px; border-radius: var(--radius); font-size: 14px; line-height: 1.5; }
 .form-message.error { background: #FBF3F2; color: #8C3D35; border: 1px solid #ECD7D4; }
@@ -1525,7 +1539,7 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .tile-green { background: #5E9C76; }
 .tile-blue { background: #5B84A8; }
 .tile-amber { background: #D2A24F; }
-.tile-coral { background: #D07A6A; }
+.tile-red { background: #D64545; }
 
 .memory-status {
   font-size: 16px;
@@ -1664,15 +1678,15 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   background: #5E9C76;
 }
 .target.is-bad {
-  background: #FAF0EE;
-  border-color: #D8A39D;
-  color: #A44A42;
+  background: #FDF0EF;
+  border-color: #E3B3AE;
+  color: #A6322C;
 }
 .target.is-bad .target-inner {
   width: 18px;
   height: 18px;
   border-radius: 2px;
-  background: #D07A6A;
+  background: #D64545;
   transform: rotate(45deg);
 }
 
@@ -1965,3 +1979,24 @@ body.is-auth .mobile-header { display: none !important; }
 body.is-auth .mobile-nav { display: none !important; }
 body.is-auth .main { padding: 32px 20px; max-width: 760px; margin: 0 auto; width: 100%; }
 body.is-auth .app { min-height: 100vh; }
+
+/* In-app dialogs (replace native confirm/prompt/alert) */
+[hidden] { display: none !important; }
+.dialog-backdrop {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(20, 30, 28, 0.46);
+}
+.dialog {
+  width: 100%; max-width: 420px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 24px;
+  box-shadow: 0 18px 48px rgba(20, 30, 28, 0.22);
+}
+.dialog-title { font-size: 18px; font-weight: 600; color: var(--ink); margin-bottom: 10px; }
+.dialog-message { font-size: 14px; color: var(--ink-muted); line-height: 1.6; white-space: pre-wrap; margin-bottom: 16px; }
+.dialog .field-input { margin-bottom: 6px; }
+.dialog-error { font-size: 13px; color: #A6322C; margin: 4px 0 12px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.btn-danger { background: #B8403A; border-color: #B8403A; color: #fff; }
+.btn-danger:hover { background: #A6322C; border-color: #A6322C; }

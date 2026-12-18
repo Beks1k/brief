@@ -218,6 +218,77 @@
       .replace(/'/g, '&#39;');
   }
 
+  // In-app dialogs instead of native confirm()/prompt()/alert().
+  // mode: 'confirm' | 'prompt' | 'alert'. Resolves with true/false, string/null, or true.
+  function showDialog(options) {
+    const o = Object.assign({
+      title: '', message: '', mode: 'confirm', value: '',
+      placeholder: '', confirmText: 'OK', cancelText: 'Отмена',
+      danger: false, minLength: 0
+    }, options || {});
+
+    return new Promise((resolve) => {
+      let root = document.getElementById('modal-root');
+      if (!root) {
+        root = document.createElement('div');
+        root.id = 'modal-root';
+        document.body.appendChild(root);
+      }
+      const inputHtml = o.mode === 'prompt' ? `
+        <input class="field-input" id="dialogInput" type="password" value="${escapeHtml(o.value)}" placeholder="${escapeHtml(o.placeholder)}" autocomplete="off">
+      ` : '';
+      root.innerHTML = `
+        <div class="dialog-backdrop" id="dialogBackdrop">
+          <div class="dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(o.title)}">
+            <h3 class="dialog-title">${escapeHtml(o.title)}</h3>
+            <p class="dialog-message">${escapeHtml(o.message)}</p>
+            ${inputHtml}
+            <p class="dialog-error" id="dialogError" hidden></p>
+            <div class="dialog-actions">
+              ${o.mode !== 'alert' ? `<button type="button" class="btn btn-secondary" id="dialogCancel">${escapeHtml(o.cancelText)}</button>` : ''}
+              <button type="button" class="btn ${o.danger ? 'btn-danger' : 'btn-primary'}" id="dialogConfirm">${escapeHtml(o.confirmText)}</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      function cleanup(result) {
+        document.removeEventListener('keydown', onKey);
+        root.innerHTML = '';
+        resolve(result);
+      }
+      function accept() {
+        if (o.mode === 'prompt') {
+          const input = root.querySelector('#dialogInput');
+          const value = input ? input.value.trim() : '';
+          if (o.minLength && value.length < o.minLength) {
+            const err = root.querySelector('#dialogError');
+            if (err) { err.textContent = `Минимум ${o.minLength} символов.`; err.hidden = false; }
+            if (input) input.focus();
+            return;
+          }
+          cleanup(value);
+          return;
+        }
+        cleanup(true);
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') cleanup(o.mode === 'prompt' ? null : false);
+        if (e.key === 'Enter' && o.mode !== 'alert') { e.preventDefault(); accept(); }
+      }
+      const confirmBtn = root.querySelector('#dialogConfirm');
+      const cancelBtn = root.querySelector('#dialogCancel');
+      confirmBtn.addEventListener('click', accept);
+      if (cancelBtn) cancelBtn.addEventListener('click', () => cleanup(o.mode === 'prompt' ? null : false));
+      root.querySelector('#dialogBackdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'dialogBackdrop' && o.mode !== 'alert') cleanup(o.mode === 'prompt' ? null : false);
+      });
+      document.addEventListener('keydown', onKey);
+      const input = root.querySelector('#dialogInput');
+      if (input) input.focus(); else confirmBtn.focus();
+    });
+  }
+
   function getLessonState(lesson, dayKey, nowMinutes) {
     const todayKey = getTodayKey();
     if (todayKey !== dayKey) return 'upcoming'; // neutral for other days / weekends handled separately
@@ -818,8 +889,8 @@
           renderMetaDate()
         )}
         <div style="margin-bottom: 20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-          <a class="btn btn-secondary btn-sm" href="#/leaderboard">Таблица лидеров</a>
           <a class="btn btn-ghost btn-sm" href="#/auth">${getAuth().user ? 'Аккаунт' : 'Войти'}</a>
+          <a class="btn btn-secondary btn-sm" href="#/leaderboard">Таблица лидеров</a>
         </div>
 
         <div class="games-grid">
@@ -1045,7 +1116,7 @@
     { id: 0, name: 'Зелёный', className: 'tile-green' },
     { id: 1, name: 'Синий', className: 'tile-blue' },
     { id: 2, name: 'Жёлтый', className: 'tile-amber' },
-    { id: 3, name: 'Коралловый', className: 'tile-coral' },
+    { id: 3, name: 'Красный', className: 'tile-red' },
   ];
   const MEMORY_MAX_LEVEL = 12;
 
@@ -1437,7 +1508,7 @@
       arenaContent = `
         <div class="arena-message">
           <p class="arena-message-title">Нажмите «Начать раунд»</p>
-          <p class="arena-message-text">Зелёные круги — правильные цели. Коралловые квадраты — ловушки. У вас 30 секунд.</p>
+          <p class="arena-message-text">Зелёные круги — правильные цели. Красные квадраты — ловушки. У вас 30 секунд.</p>
         </div>
       `;
       actions = `<button type="button" class="btn btn-primary" id="targetStartBtn">Начать раунд</button>`;
@@ -1513,7 +1584,7 @@
           <div class="game-panel">
             <div class="game-panel-header">
               <h1 class="game-panel-title">Точный выбор</h1>
-              <p class="game-panel-desc">Нажимайте на зелёные круги и не трогайте коралловые квадраты. Счёт зависит от попаданий и точности.</p>
+              <p class="game-panel-desc">Нажимайте на зелёные круги и не трогайте красные квадраты. Счёт зависит от попаданий и точности.</p>
             </div>
             <div class="game-stage">
               <div style="width:100%;">
@@ -1975,82 +2046,10 @@
     `;
   }
 
-  async function loadAdminUsers() {
-    state.adminLoading = true;
-    state.adminError = null;
-    render();
-    try {
-      const data = await apiFetch('/api/admin-users', { method: 'GET' });
-      state.adminUsers = data.users || [];
-      state.adminLoading = false;
-      render();
-    } catch (e) {
-      state.adminLoading = false;
-      state.adminError = e.message || 'Не удалось загрузить пользователей.';
-      render();
-    }
-  }
-
-  function renderAdminPage() {
-    if (!state.user || state.user.role !== 'admin') {
-      return `<div class="page"><div class="panel"><div class="panel-body"><p class="empty-text" style="max-width:none;">Доступ только для администратора.</p></div></div></div>`;
-    }
+  function renderAdminUsersSection() {
     const rows = state.adminUsers || [];
-    const maint = state.maintenance || { enabled: false, message: '' };
     return `
-      <div class="page page-admin">
-        ${renderPageHeader('Админ', 'Панель управления', 'Пользователи, результаты, модерация, объявления и режим обслуживания.', renderMetaDate())}
-
-        <div class="admin-grid">
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Режим обслуживания</h2>
-                <p class="panel-subtitle">Закрывает приложение для обычных пользователей</p>
-              </div>
-            </div>
-            <div class="panel-body">
-              <form class="form-stack" id="maintenanceForm">
-                <label class="check-row"><input type="checkbox" id="maintenanceEnabled" ${maint.enabled ? 'checked' : ''}> <span>Включить режим обслуживания</span></label>
-                <div>
-                  <label class="field-label" for="maintenanceMessage">Сообщение</label>
-                  <input class="field-input" id="maintenanceMessage" type="text" maxlength="300" value="${escapeHtml(maint.message || '')}" placeholder="Например: обновляем расписание">
-                </div>
-                <div class="form-actions">
-                  <button type="submit" class="btn btn-primary btn-sm">Сохранить</button>
-                  <span id="maintenanceStatus" class="field-hint"></span>
-                </div>
-              </form>
-            </div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Объявление</h2>
-                <p class="panel-subtitle">Показывается всем вошедшим пользователям</p>
-              </div>
-            </div>
-            <div class="panel-body">
-              <form class="form-stack" id="announcementForm">
-                <div>
-                  <label class="field-label" for="announcementTitle">Заголовок</label>
-                  <input class="field-input" id="announcementTitle" type="text" maxlength="120" required>
-                </div>
-                <div>
-                  <label class="field-label" for="announcementBody">Текст</label>
-                  <textarea class="field-input field-textarea" id="announcementBody" rows="3" maxlength="1000" required></textarea>
-                </div>
-                <div class="form-actions">
-                  <button type="submit" class="btn btn-primary btn-sm">Опубликовать</button>
-                  <span id="announcementStatus" class="field-hint"></span>
-                </div>
-              </form>
-            </div>
-          </section>
-        </div>
-
-        <section class="panel" style="margin-top:24px;">
+        <section class="panel" id="adminUsersSection" style="margin-top:24px;">
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Пользователи</h2>
@@ -2106,6 +2105,94 @@
             </table>
           </div>
         </section>
+    `;
+  }
+
+  // Only the users section is swapped, so loading users never rebuilds the
+  // whole admin page (and never wipes form drafts / scroll position).
+  function updateAdminUsersSection() {
+    if (state.route !== 'admin') return;
+    const el = document.getElementById('adminUsersSection');
+    if (!el) return;
+    el.outerHTML = renderAdminUsersSection();
+  }
+
+  async function loadAdminUsers() {
+    state.adminLoading = true;
+    state.adminError = null;
+    updateAdminUsersSection();
+    try {
+      const data = await apiFetch('/api/admin-users', { method: 'GET' });
+      state.adminUsers = data.users || [];
+      state.adminLoading = false;
+      updateAdminUsersSection();
+    } catch (e) {
+      state.adminLoading = false;
+      state.adminError = e.message || 'Не удалось загрузить пользователей.';
+      updateAdminUsersSection();
+    }
+  }
+
+  function renderAdminPage() {
+    if (!state.user || state.user.role !== 'admin') {
+      return `<div class="page"><div class="panel"><div class="panel-body"><p class="empty-text" style="max-width:none;">Доступ только для администратора.</p></div></div></div>`;
+    }
+    const maint = state.maintenance || { enabled: false, message: '' };
+    return `
+      <div class="page page-admin">
+        ${renderPageHeader('Админ', 'Панель управления', 'Пользователи, результаты, модерация, объявления и режим обслуживания.', renderMetaDate())}
+
+        <div class="admin-grid">
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Режим обслуживания</h2>
+                <p class="panel-subtitle">Закрывает приложение для обычных пользователей</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <form class="form-stack" id="maintenanceForm">
+                <label class="check-row"><input type="checkbox" id="maintenanceEnabled" ${maint.enabled ? 'checked' : ''}> <span>Включить режим обслуживания</span></label>
+                <div>
+                  <label class="field-label" for="maintenanceMessage">Сообщение</label>
+                  <input class="field-input" id="maintenanceMessage" type="text" maxlength="300" value="${escapeHtml(maint.message || '')}" placeholder="Например: обновляем расписание">
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Сохранить</button>
+                  <span id="maintenanceStatus" class="field-hint"></span>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Объявление</h2>
+                <p class="panel-subtitle">Показывается всем вошедшим пользователям</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <form class="form-stack" id="announcementForm">
+                <div>
+                  <label class="field-label" for="announcementTitle">Заголовок</label>
+                  <input class="field-input" id="announcementTitle" type="text" maxlength="120" required>
+                </div>
+                <div>
+                  <label class="field-label" for="announcementBody">Текст</label>
+                  <textarea class="field-input field-textarea" id="announcementBody" rows="3" maxlength="1000" required></textarea>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Опубликовать</button>
+                  <span id="announcementStatus" class="field-hint"></span>
+                </div>
+              </form>
+            </div>
+          </section>
+        </div>
+
+        ${renderAdminUsersSection()}
+
       </div>
     `;
   }
@@ -2264,7 +2351,13 @@
               </div>
               <div>
                 <label class="field-label" for="authPassword">Пароль</label>
-                <input class="field-input" id="authPassword" name="password" type="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" placeholder="Минимум 6 символов" required>
+                <div class="password-field">
+                  <input class="field-input" id="authPassword" name="password" type="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" placeholder="Минимум 6 символов" required>
+                  <button type="button" class="password-toggle" id="passwordToggle" aria-label="Показать пароль" title="Показать пароль">
+                    <svg class="icon-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.5"/></svg>
+                    <svg class="icon-eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 3L21 21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-3 3.6M6.3 7.7A15.8 15.8 0 0 0 2.5 12S6 18.5 12 18.5c1.2 0 2.3-.2 3.3-.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                </div>
                 <p class="field-hint">Пароль хранится в Supabase Auth. Мы не храним его в коде приложения.</p>
               </div>
               ${!isLogin ? `
@@ -2327,6 +2420,20 @@
         return;
       }
 
+      const passwordToggle = target.closest('#passwordToggle');
+      if (passwordToggle) {
+        const input = document.getElementById('authPassword');
+        if (input) {
+          const show = input.type === 'password';
+          input.type = show ? 'text' : 'password';
+          passwordToggle.classList.toggle('is-visible', show);
+          const label = show ? 'Скрыть пароль' : 'Показать пароль';
+          passwordToggle.setAttribute('aria-label', label);
+          passwordToggle.setAttribute('title', label);
+        }
+        return;
+      }
+
       const switchAuth = target.closest('#switchAuthMode');
       if (switchAuth) {
         authState.mode = switchAuth.getAttribute('data-auth-mode') === 'register' ? 'register' : 'login';
@@ -2354,22 +2461,34 @@
         (async () => {
           try {
             if (action === 'ban') {
-              if (!confirm(`Забанить пользователя ${userName || ''}?`)) return;
+              const ok = await showDialog({
+                title: 'Блокировка пользователя',
+                message: `Забанить пользователя ${userName || ''}?`,
+                confirmText: 'Забанить',
+                danger: true
+              });
+              if (!ok) return;
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'ban_user', userId }) });
             } else if (action === 'unban') {
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'unban_user', userId }) });
             } else if (action === 'clear_review') {
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'clear_review', userId }) });
             } else if (action === 'reset_password') {
-              const newPass = prompt(`Новый пароль для ${userName || 'пользователя'} (мин. 6 символов):`);
+              const newPass = await showDialog({
+                title: 'Сброс пароля',
+                message: `Новый пароль для ${userName || 'пользователя'}:`,
+                mode: 'prompt',
+                placeholder: 'Минимум 6 символов',
+                confirmText: 'Сохранить',
+                minLength: 6
+              });
               if (!newPass) return;
-              if (newPass.length < 6) { alert('Пароль слишком короткий.'); return; }
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'reset_password', userId, password: newPass }) });
-              alert('Пароль обновлён.');
+              await showDialog({ title: 'Готово', message: 'Пароль обновлён.', mode: 'alert', confirmText: 'OK' });
             }
             await loadAdminUsers();
           } catch (e) {
-            alert(e.message || 'Ошибка');
+            await showDialog({ title: 'Ошибка', message: e.message || 'Ошибка', mode: 'alert', confirmText: 'OK', danger: true });
           }
         })();
         return;
