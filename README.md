@@ -6,9 +6,9 @@
 
 - Расписание по параллелям/классам из `assets/schedule7.json` ... `assets/schedule11.json`
 - Данные СОР/СОЧ из `assets/sor-soch.json`
-- 3 мини-игры (реакция, последовательность, точный выбор)
+- 7 мини-игр: реакция, последовательность, точный выбор, числовая логика, математический спринт, «Собери слово» и «Найди закономерность»
 - Вход/регистрация (логин первым экраном), класс фиксируется при регистрации
-- Таблица лидеров по каждой игре (Supabase)
+- Таблица лидеров по каждой игре (Supabase); результаты новых игр: `number_logic`, `math_rush`, `word_scramble`, `pattern_finder`
 - Админ-панель: пользователи/результаты, бан/разбан, сброс пароля, объявления, режим обслуживания
 - Простая анти-чит проверка: подозрительный результат молча отправляется на проверку/блокируется
 
@@ -52,13 +52,18 @@ create table if not exists public.scores (
   user_id uuid not null references auth.users(id) on delete cascade,
   name text not null,
   class_key text not null,
-  game text not null check (game in ('reaction', 'memory', 'target')),
+  game text not null check (game in ('reaction', 'memory', 'target', 'number_logic', 'math_rush', 'word_scramble', 'pattern_finder')),
   best_value integer not null,
   updated_at timestamptz not null default now(),
   unique (user_id, game)
 );
 
 create index if not exists scores_game_value_idx on public.scores (game, best_value);
+
+-- Если таблица scores уже была создана для трёх старых игр, обновите ограничение:
+-- alter table public.scores drop constraint if exists scores_game_check;
+-- alter table public.scores add constraint scores_game_check
+--   check (game in ('reaction', 'memory', 'target', 'number_logic', 'math_rush', 'word_scramble', 'pattern_finder'));
 
 create table if not exists public.announcements (
   id bigint generated always as identity primary key,

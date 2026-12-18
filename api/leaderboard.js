@@ -15,21 +15,30 @@ export default async function handler(req, res) {
       return json(res, 403, { error: 'maintenance', maintenance });
     }
 
-    const [reaction, memory, target] = await Promise.all([
-      admin.from('scores').select('name, class_key, best_value, updated_at').eq('game', 'reaction').order('best_value', { ascending: true }).order('updated_at', { ascending: true }).limit(LIMIT),
-      admin.from('scores').select('name, class_key, best_value, updated_at').eq('game', 'memory').order('best_value', { ascending: false }).order('updated_at', { ascending: true }).limit(LIMIT),
-      admin.from('scores').select('name, class_key, best_value, updated_at').eq('game', 'target').order('best_value', { ascending: false }).order('updated_at', { ascending: true }).limit(LIMIT),
-    ]);
+    const GAMES = [
+      { key: 'reaction', ascending: true },
+      { key: 'memory', ascending: false },
+      { key: 'target', ascending: false },
+      { key: 'number_logic', ascending: false },
+      { key: 'math_rush', ascending: false },
+      { key: 'word_scramble', ascending: false },
+      { key: 'pattern_finder', ascending: false },
+    ];
 
-    const err = reaction.error || memory.error || target.error;
-    if (err) return json(res, 500, { error: err.message });
+    const results = await Promise.all(GAMES.map(config => admin
+      .from('scores')
+      .select('name, class_key, best_value, updated_at')
+      .eq('game', config.key)
+      .order('best_value', { ascending: config.ascending })
+      .order('updated_at', { ascending: true })
+      .limit(LIMIT)));
 
-    return json(res, 200, {
-      ok: true,
-      reaction: reaction.data || [],
-      memory: memory.data || [],
-      target: target.data || [],
-    });
+    const err = results.find(result => result.error);
+    if (err) return json(res, 500, { error: err.error.message });
+
+    const payload = { ok: true };
+    results.forEach((result, index) => { payload[GAMES[index].key] = result.data || []; });
+    return json(res, 200, payload);
   } catch (e) {
     return json(res, 500, { error: e.message || 'Server error' });
   }

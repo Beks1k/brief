@@ -4,6 +4,10 @@ const GAMES = {
   reaction: { better: 'lower', min: 80, max: 5000 }, // ms
   memory: { better: 'higher', min: 1, max: 12 },      // level
   target: { better: 'higher', min: 1, max: 400 },     // score
+  number_logic: { better: 'higher', min: 0, max: 150 },   // points, 15 questions
+  math_rush: { better: 'higher', min: 0, max: 2000 },    // points, 60 seconds
+  word_scramble: { better: 'higher', min: 0, max: 150 },  // points, 10 words
+  pattern_finder: { better: 'higher', min: 0, max: 150 }, // points, 15 questions
 };
 
 function isSuspicious(game, value) {

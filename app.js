@@ -105,6 +105,26 @@
       nextId: 1,
       bestScore: null,
     },
+    // Number Logic
+    numberLogic: {
+      phase: 'idle', questions: [], index: 0, correct: 0, score: 0,
+      selected: null, answered: false, best: null,
+    },
+    // Pattern Finder
+    patternFinder: {
+      phase: 'idle', questions: [], index: 0, correct: 0, score: 0,
+      selected: null, answered: false, best: null,
+    },
+    // Math Rush
+    mathRush: {
+      phase: 'idle', timeLeft: 60, question: null, correct: 0, wrong: 0,
+      skipped: 0, score: 0, streak: 0, feedback: '', timerId: null, best: null,
+    },
+    // Word Scramble
+    wordScramble: {
+      phase: 'idle', timeLeft: 90, words: [], index: 0, correct: 0,
+      score: 0, hintUsed: false, scrambled: [], feedback: '', timerId: null, best: null,
+    },
   };
 
   function loadClass() {
@@ -506,21 +526,89 @@
   // --------------------------------------------------
   // Dashboard page
   // --------------------------------------------------
+  // Dashboard pieces are rendered separately so the 60-second status refresh
+  // never rebuilds the whole page (which looked like a panel reload).
+  function dashboardDayInfo() {
+    const classKey = getEffectiveClass();
+    const todayKey = getTodayKey();
+    const displayDayKey = todayKey || 'mon';
+    return {
+      classKey,
+      todayKey,
+      displayDayKey,
+      displayDayLabel: DAYS.find(d => d.key === displayDayKey)?.label || 'Понедельник',
+      lessons: getDayLessons(classKey, displayDayKey),
+      isWeekend: !todayKey,
+    };
+  }
+
+  function renderDashboardStatus(classKey) {
+    const status = getStatusLine(classKey);
+    return `
+      <div class="status-line" id="dashStatusLine" role="status" aria-live="polite">
+        <span class="status-dot ${status.dot}" aria-hidden="true"></span>
+        <span>${status.html}</span>
+      </div>
+    `;
+  }
+
+  function renderDashboardSummary(classKey) {
+    const info = dashboardDayInfo();
+    const nextInfo = getNextLessonSummary(classKey);
+    return `
+      <div class="summary-strip" id="dashSummaryStrip" aria-label="Краткая сводка">
+        <div class="summary-item">
+          <span class="summary-label">Класс</span>
+          <p class="summary-value">${escapeHtml(classLabel(classKey))}</p>
+          <p class="summary-detail">${(state.user && state.user.role !== 'admin') ? 'закреплён за аккаунтом' : 'школа SL165'}</p>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">${info.isWeekend ? 'Понедельник' : 'Сегодня уроков'}</span>
+          <p class="summary-value">${info.lessons.length ? countLessons(info.lessons) : 'Нет'}</p>
+          <p class="summary-detail">${info.isWeekend ? 'показано расписание на понедельник' : (info.lessons.length ? `с ${escapeHtml(getTimeRange(info.lessons[0].n)?.start || '')} до ${escapeHtml(getTimeRange(info.lessons[info.lessons.length-1].n)?.end || '')}` : 'свободный день')}</p>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">${nextInfo.label}</span>
+          <p class="summary-value ${nextInfo.muted ? 'muted' : ''}">${nextInfo.value}</p>
+          <p class="summary-detail">${nextInfo.detail}</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDashboardSchedulePanel(classKey) {
+    const info = dashboardDayInfo();
+    return `
+      <section class="panel" id="dashSchedulePanel" aria-labelledby="dash-schedule-title">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title" id="dash-schedule-title">${info.isWeekend ? 'Расписание на понедельник' : 'Расписание на сегодня'}</h2>
+            <p class="panel-subtitle">${escapeHtml(info.displayDayLabel)} · ${escapeHtml(classLabel(classKey))}</p>
+          </div>
+          <a class="section-link" href="#/schedule" data-route-link="schedule">
+            Всё расписание
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12H19M13 6L19 12L13 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </a>
+        </div>
+        ${renderLessonList(classKey, info.displayDayKey, { showBadge: !info.isWeekend, limit: null })}
+      </section>
+    `;
+  }
+
+  function updateDashboardLive() {
+    if (state.route !== 'dashboard') return;
+    const classKey = getEffectiveClass();
+    const status = document.getElementById('dashStatusLine');
+    if (status) status.outerHTML = renderDashboardStatus(classKey);
+    const summary = document.getElementById('dashSummaryStrip');
+    if (summary) summary.outerHTML = renderDashboardSummary(classKey);
+    const panel = document.getElementById('dashSchedulePanel');
+    if (panel) panel.outerHTML = renderDashboardSchedulePanel(classKey);
+  }
+
   function renderDashboard() {
     const classKey = getEffectiveClass();
     const classLabelText = classLabel(classKey);
-    const todayKey = getTodayKey();
-    const displayDayKey = todayKey || 'mon';
-    const displayDayLabel = DAYS.find(d => d.key === displayDayKey)?.label || 'Понедельник';
-    const lessons = getDayLessons(classKey, displayDayKey);
-    const status = getStatusLine(classKey);
-    const isWeekend = !todayKey;
-
-    const titleDayNote = isWeekend
-      ? `Понедельник · ${classLabelText}`
-      : `${displayDayLabel} · ${classLabelText}`;
-
-    const nextInfo = getNextLessonSummary(classKey);
 
     return `
       <div class="page page-dashboard">
@@ -531,43 +619,11 @@
           renderMetaDate()
         )}
 
-        <div class="status-line" role="status" aria-live="polite">
-          <span class="status-dot ${status.dot}" aria-hidden="true"></span>
-          <span>${status.html}</span>
-        </div>
-
-        <div class="summary-strip" aria-label="Краткая сводка">
-          <div class="summary-item">
-            <span class="summary-label">Класс</span>
-            <p class="summary-value">${escapeHtml(classLabelText)}</p>
-            <p class="summary-detail">${(state.user && state.user.role !== 'admin') ? 'закреплён за аккаунтом' : 'школа SL165'}</p>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">${isWeekend ? 'Понедельник' : 'Сегодня уроков'}</span>
-            <p class="summary-value">${lessons.length ? countLessons(lessons) : 'Нет'}</p>
-            <p class="summary-detail">${isWeekend ? 'показано расписание на понедельник' : (lessons.length ? `с ${escapeHtml(getTimeRange(lessons[0].n)?.start || '')} до ${escapeHtml(getTimeRange(lessons[lessons.length-1].n)?.end || '')}` : 'свободный день')}</p>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">${nextInfo.label}</span>
-            <p class="summary-value ${nextInfo.muted ? 'muted' : ''}">${nextInfo.value}</p>
-            <p class="summary-detail">${nextInfo.detail}</p>
-          </div>
-        </div>
+        ${renderDashboardStatus(classKey)}
+        ${renderDashboardSummary(classKey)}
 
         <div class="dash-grid">
-          <section class="panel" aria-labelledby="dash-schedule-title">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title" id="dash-schedule-title">${isWeekend ? 'Расписание на понедельник' : 'Расписание на сегодня'}</h2>
-                <p class="panel-subtitle">${escapeHtml(displayDayLabel)} · ${escapeHtml(classLabelText)}</p>
-              </div>
-              <a class="section-link" href="#/schedule" data-route-link="schedule">
-                Всё расписание
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12H19M13 6L19 12L13 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-              </a>
-            </div>
-            ${renderLessonList(classKey, displayDayKey, { showBadge: !isWeekend, limit: null })}
-          </section>
+          ${renderDashboardSchedulePanel(classKey)}
 
           <section class="panel" aria-labelledby="dash-quick-title">
             <div class="panel-header">
@@ -593,7 +649,7 @@
                 </div>
                 <div class="quick-body">
                   <span class="quick-title">Тренировка внимания</span>
-                  <span class="quick-desc">Три короткие игры: реакция, память и точность.</span>
+                  <span class="quick-desc">Игры на реакцию, память, логику и математику.</span>
                 </div>
                 <svg class="quick-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </a>
@@ -656,39 +712,21 @@
   // --------------------------------------------------
   // Schedule page
   // --------------------------------------------------
-  function renderSchedule() {
+  function renderScheduleContent() {
     const classKey = getEffectiveClass();
-    const classLabelText = classLabel(classKey);
     const dayKey = state.scheduleDay;
     const dayLabel = DAYS.find(d => d.key === dayKey)?.label || '';
     const lessons = getDayLessons(classKey, dayKey);
     const todayKey = getTodayKey();
     const isToday = todayKey === dayKey;
-    const view = state.scheduleView;
-
-    const dayTabs = DAYS.map(d => {
-      const active = d.key === dayKey ? 'is-active' : '';
-      const todayMark = d.key === todayKey ? ' (сегодня)' : '';
-      return `
-        <button type="button" class="day-tab ${active}" data-day="${d.key}" aria-pressed="${d.key === dayKey}" aria-label="${d.label}${todayMark}">
-          <span class="day-tab-full">${d.label}</span>
-          <span class="day-tab-short">${d.short}</span>
-        </button>
-      `;
-    }).join('');
-
-    const headerMeta = `
-      <p class="meta-date">${escapeHtml(classLabelText)}</p>
-      <p class="meta-weekday">школа SL165</p>
-    `;
-
-    const dayBadge = isToday
-      ? `<span class="schedule-day-badge is-today">Сегодня</span>`
-      : `<span class="schedule-day-badge">${countLessons(lessons)}</span>`;
 
     const dayMeta = lessons.length
       ? `${countLessons(lessons)} · ${escapeHtml(getTimeRange(lessons[0].n)?.start || '')}–${escapeHtml(getTimeRange(lessons[lessons.length - 1].n)?.end || '')}`
       : 'Нет уроков';
+
+    const dayBadge = isToday
+      ? `<span class="schedule-day-badge is-today">Сегодня</span>`
+      : `<span class="schedule-day-badge">${countLessons(lessons)}</span>`;
 
     const sorsochHtml = renderSorSochPanel(classKey);
 
@@ -717,6 +755,51 @@
       </div>
     `;
 
+    return state.scheduleView === 'week' ? weekView : dayView;
+  }
+
+  // Targeted schedule updates: no full-page rebuild when switching day,
+  // switching view, or refreshing the current/next lesson markers.
+  function updateScheduleContent() {
+    if (state.route !== 'schedule') return;
+    const host = document.getElementById('scheduleContent');
+    if (!host) { render(); return; }
+    host.innerHTML = renderScheduleContent();
+    document.querySelectorAll('.day-tab').forEach(btn => {
+      const active = btn.getAttribute('data-day') === state.scheduleDay;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    document.querySelectorAll('.view-toggle-btn').forEach(btn => {
+      const active = btn.getAttribute('data-schedule-view') === state.scheduleView;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function renderSchedule() {
+    const classKey = getEffectiveClass();
+    const classLabelText = classLabel(classKey);
+    const dayKey = state.scheduleDay;
+    const todayKey = getTodayKey();
+    const view = state.scheduleView;
+
+    const dayTabs = DAYS.map(d => {
+      const active = d.key === dayKey ? 'is-active' : '';
+      const todayMark = d.key === todayKey ? ' (сегодня)' : '';
+      return `
+        <button type="button" class="day-tab ${active}" data-day="${d.key}" aria-pressed="${d.key === dayKey}" aria-label="${d.label}${todayMark}">
+          <span class="day-tab-full">${d.label}</span>
+          <span class="day-tab-short">${d.short}</span>
+        </button>
+      `;
+    }).join('');
+
+    const headerMeta = `
+      <p class="meta-date">${escapeHtml(classLabelText)}</p>
+      <p class="meta-weekday">школа SL165</p>
+    `;
+
     return `
       <div class="page page-schedule">
         ${renderPageHeader(
@@ -736,7 +819,7 @@
           </div>
         </div>
 
-        ${view === 'week' ? weekView : dayView}
+        <div id="scheduleContent">${renderScheduleContent()}</div>
       </div>
     `;
   }
@@ -888,8 +971,7 @@
           'Короткие упражнения на реакцию, память и точность. Чтобы сохранить результат в рейтинге, войдите в аккаунт.',
           renderMetaDate()
         )}
-        <div style="margin-bottom: 20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-          <a class="btn btn-ghost btn-sm" href="#/auth">${getAuth().user ? 'Аккаунт' : 'Войти'}</a>
+        <div style="margin-bottom: 20px;">
           <a class="btn btn-secondary btn-sm" href="#/leaderboard">Таблица лидеров</a>
         </div>
 
@@ -931,6 +1013,58 @@
               <span>Счёт и точность</span>
             </div>
             <button type="button" class="btn btn-primary" data-open-game="target">Открыть</button>
+          </article>
+
+          <article class="game-card">
+            <div class="game-card-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 18L9 6L14 18M6 14H12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 6V18M17 18H21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </div>
+            <h2 class="game-card-title">Числовая логика</h2>
+            <p class="game-card-desc">Найдите пропущенное число в последовательности. 15 заданий с объяснением каждого ответа.</p>
+            <div class="game-card-meta">
+              <span>15 заданий</span>
+              <span>Объяснения</span>
+            </div>
+            <button type="button" class="btn btn-primary" data-open-game="number-logic">Открыть</button>
+          </article>
+
+          <article class="game-card">
+            <div class="game-card-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 7H19M12 4V10M7 13H17M7 17H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M15 17L18 20L21 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h2 class="game-card-title">Математический спринт</h2>
+            <p class="game-card-desc">Решайте примеры за 60 секунд: сложение, вычитание, умножение и деление. Сложность растёт.</p>
+            <div class="game-card-meta">
+              <span>60 секунд</span>
+              <span>Счёт и серия</span>
+            </div>
+            <button type="button" class="btn btn-primary" data-open-game="math-rush">Открыть</button>
+          </article>
+
+          <article class="game-card">
+            <div class="game-card-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 6H20M4 12H14M4 18H17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17 15L22 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </div>
+            <h2 class="game-card-title">Собери слово</h2>
+            <p class="game-card-desc">Восстановите слова из перемешанных букв за 90 секунд. Подсказка доступна за 3 очка.</p>
+            <div class="game-card-meta">
+              <span>90 секунд</span>
+              <span>3 уровня сложности</span>
+            </div>
+            <button type="button" class="btn btn-primary" data-open-game="word-scramble">Открыть</button>
+          </article>
+
+          <article class="game-card">
+            <div class="game-card-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="3" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="14" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.6"/><path d="M17.5 14L21 17.5L17.5 21L14 17.5L17.5 14Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </div>
+            <h2 class="game-card-title">Найди закономерность</h2>
+            <p class="game-card-desc">Выберите отсутствующую фигуру в сетке. 15 заданий на форму, цвет, количество и поворот.</p>
+            <div class="game-card-meta">
+              <span>15 заданий</span>
+              <span>4 варианта</span>
+            </div>
+            <button type="button" class="btn btn-primary" data-open-game="pattern-finder">Открыть</button>
           </article>
         </div>
       </div>
@@ -1738,6 +1872,726 @@
     `;
   }
   // --------------------------------------------------
+  // New games — generators and shared helpers
+  // --------------------------------------------------
+  const QUIZ_SIZE = 15;
+  const QUIZ_POINTS = 10;
+  const PF_SHAPES = ['circle', 'square', 'triangle', 'diamond'];
+  const PF_COLORS = ['red', 'blue', 'green', 'yellow'];
+
+  const QUIZ_CONFIG = {
+    number: {
+      route: 'game-number-logic',
+      gameKey: 'number_logic',
+      title: 'Числовая логика',
+      desc: 'Найдите пропущенное число в последовательности. 15 заданий, четыре варианта ответа и объяснение после каждого выбора.',
+    },
+    pattern: {
+      route: 'game-pattern-finder',
+      gameKey: 'pattern_finder',
+      title: 'Найди закономерность',
+      desc: 'Найдите пропущенную клетку в сетке фигур. 15 заданий, четыре варианта ответа, закономерности по форме, цвету, количеству и повороту.',
+    },
+  };
+
+  const WORDS_BY_LENGTH = {
+    short: ['школа', 'урок', 'друг', 'книга', 'город', 'утро', 'вечер', 'ранец', 'двор', 'стол', 'окно', 'мечта', 'светло'],
+    medium: ['учитель', 'ученик', 'кабинет', 'домашка', 'решение', 'история', 'пятница', 'суббота', 'зарядка', 'гарант'],
+    long: ['расписание', 'математика', 'литература', 'тренировка', 'результат', 'внимание', 'перемена', 'портфель', 'прогулка'],
+  };
+
+  function randInt(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  function shuffle(array) {
+    const result = array.slice();
+    for (let i = result.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = result[i];
+      result[i] = result[j];
+      result[j] = tmp;
+    }
+    return result;
+  }
+
+  function sample(array, count) {
+    return shuffle(array).slice(0, Math.min(count, array.length));
+  }
+
+  function pick(array) {
+    return array[Math.floor(Math.random() * array.length)];
+  }
+
+  function numericOptions(answer, spread) {
+    const options = [answer];
+    const step = Math.max(1, Math.abs(spread) || 1);
+    const deltas = shuffle([step, -step, step + 1, -(step + 1), 1, -1, 2, -2]);
+    deltas.forEach(delta => {
+      const value = answer + delta;
+      if (options.length < 4 && Number.isInteger(value) && value >= -20 && !options.includes(value)) {
+        options.push(value);
+      }
+    });
+    let guard = 0;
+    while (options.length < 4 && guard < 100) {
+      const value = answer + randInt(1, 20);
+      if (!options.includes(value)) options.push(value);
+      guard += 1;
+    }
+    const shuffled = shuffle(options);
+    return { options: shuffled, answerIndex: shuffled.indexOf(answer) };
+  }
+
+  function makeNumberQuestion(index) {
+    const tier = index < 5 ? 1 : (index < 10 ? 2 : 3);
+    let terms;
+    let explanation;
+
+    if (tier === 1) {
+      const start = randInt(1, 15);
+      const step = randInt(2, 9);
+      terms = Array.from({ length: 5 }, (_, i) => start + i * step);
+      explanation = `Это арифметическая прогрессия: каждое следующее число больше предыдущего на ${step}.`;
+    } else if (tier === 2 && Math.random() < 0.5) {
+      const base = randInt(2, 7);
+      terms = Array.from({ length: 5 }, (_, i) => (base + i) * (base + i));
+      explanation = `Здесь записаны квадраты чисел от ${base} до ${base + 4}.`;
+    } else if (tier === 2) {
+      const start = randInt(1, 6);
+      terms = Array.from({ length: 5 }, (_, i) => start * (2 ** i));
+      explanation = 'Каждое следующее число в два раза больше предыдущего.';
+    } else if (Math.random() < 0.5) {
+      const a = randInt(1, 5);
+      const b = randInt(2, 8);
+      terms = [a, b];
+      for (let i = 2; i < 5; i += 1) terms.push(terms[i - 1] + terms[i - 2]);
+      explanation = 'Каждое число равно сумме двух предыдущих.';
+    } else {
+      const start = randInt(1, 12);
+      const a = randInt(2, 6);
+      const b = randInt(3, 9);
+      terms = [start, start + a, start + a + b, start + 2 * a + b, start + 2 * a + 2 * b];
+      explanation = `Прибавление чередуется: +${a}, +${b}, +${a}, +${b}.`;
+    }
+
+    const hidden = randInt(1, 3);
+    const answer = terms[hidden];
+    const visible = terms.slice();
+    visible[hidden] = null;
+    const spread = Math.max(1, Math.abs(terms[1] - terms[0]));
+    const variants = numericOptions(answer, spread);
+    return {
+      terms: visible,
+      hidden,
+      answer,
+      options: variants.options,
+      answerIndex: variants.answerIndex,
+      explanation,
+    };
+  }
+
+  function cellKey(cell) {
+    return `${cell.shape}|${cell.color}|${cell.count}|${cell.rotation}`;
+  }
+
+  function makePatternQuestion(index) {
+    const tier = index < 5 ? 1 : (index < 10 ? 2 : 3);
+    const shapeOffset = randInt(0, 3);
+    const colorOffset = randInt(0, 3);
+    const cells = [];
+
+    for (let row = 0; row < 3; row += 1) {
+      for (let col = 0; col < 3; col += 1) {
+        let shape;
+        let color;
+        let count = 1;
+        let rotation = 0;
+        if (tier === 1) {
+          shape = PF_SHAPES[(shapeOffset + col) % 4];
+          color = PF_COLORS[(colorOffset + row) % 4];
+        } else if (tier === 2) {
+          shape = PF_SHAPES[(shapeOffset + row) % 4];
+          color = PF_COLORS[(colorOffset + col) % 4];
+        } else {
+          shape = PF_SHAPES[(shapeOffset + row + col) % 4];
+          color = PF_COLORS[(colorOffset + 2 * col + row) % 4];
+          count = ((row + col) % 3) + 1;
+          rotation = (col * 90) % 360;
+        }
+        cells.push({ shape, color, count, rotation });
+      }
+    }
+
+    const missing = randInt(0, 8);
+    const answer = cells[missing];
+    cells[missing] = null;
+
+    const variants = [
+      { ...answer, shape: PF_SHAPES[(PF_SHAPES.indexOf(answer.shape) + 1) % 4] },
+      { ...answer, color: PF_COLORS[(PF_COLORS.indexOf(answer.color) + 1) % 4] },
+      { ...answer, count: (answer.count % 3) + 1 },
+      { ...answer, rotation: (answer.rotation + 90) % 360 },
+    ];
+    const options = [answer];
+    shuffle(variants).forEach(variant => {
+      if (options.length < 4 && !options.some(o => cellKey(o) === cellKey(variant))) options.push(variant);
+    });
+    let guard = 0;
+    while (options.length < 4 && guard < 20) {
+      const variant = { ...answer, shape: pick(PF_SHAPES), color: pick(PF_COLORS) };
+      if (!options.some(o => cellKey(o) === cellKey(variant))) options.push(variant);
+      guard += 1;
+    }
+    const shuffled = shuffle(options);
+
+    const explanation = tier === 1
+      ? 'Форма меняется по столбцам, цвет — по строкам.'
+      : (tier === 2
+        ? 'Форма меняется по строкам, цвет — по столбцам.'
+        : 'Форма, цвет, число точек и поворот меняются по строкам и столбцам.');
+
+    return {
+      cells,
+      missing,
+      answer,
+      options: shuffled,
+      answerIndex: shuffled.findIndex(o => cellKey(o) === cellKey(answer)),
+      explanation,
+    };
+  }
+
+  function makeMathQuestion(index) {
+    const tier = index < 5 ? 1 : (index < 10 ? 2 : 3);
+    let a;
+    let b;
+    let op;
+    let answer;
+
+    if (tier === 1) {
+      op = Math.random() < 0.5 ? '+' : '−';
+      a = randInt(2, 20);
+      b = randInt(1, 20);
+      if (op === '−' && b > a) { const tmp = a; a = b; b = tmp; }
+      answer = op === '+' ? a + b : a - b;
+    } else if (tier === 2) {
+      op = '×';
+      a = randInt(2, 9);
+      b = randInt(2, 9);
+      answer = a * b;
+    } else if (Math.random() < 0.6) {
+      op = '÷';
+      b = randInt(2, 9);
+      answer = randInt(2, 12);
+      a = b * answer;
+    } else {
+      op = Math.random() < 0.5 ? '+' : '×';
+      a = randInt(10, 30);
+      b = randInt(3, 12);
+      answer = op === '+' ? a + b : a * b;
+    }
+    return { text: `${a} ${op} ${b} = ?`, answer };
+  }
+
+  function scrambleWord(word) {
+    let letters = shuffle(word.split(''));
+    let guard = 0;
+    while (letters.join('') === word && word.length > 1 && guard < 20) {
+      letters = shuffle(word.split(''));
+      guard += 1;
+    }
+    return letters;
+  }
+
+  function makeWordList() {
+    const shortWords = WORDS_BY_LENGTH.short.filter(w => w.length >= 4 && w.length <= 5 && /^[а-яё]+$/i.test(w));
+    const mediumWords = WORDS_BY_LENGTH.medium.filter(w => w.length >= 6 && w.length <= 7 && /^[а-яё]+$/i.test(w));
+    const longWords = WORDS_BY_LENGTH.long.filter(w => w.length >= 8 && w.length <= 10 && /^[а-яё]+$/i.test(w));
+    return [
+      ...sample(shortWords, 4),
+      ...sample(mediumWords, 3),
+      ...sample(longWords, 3),
+    ];
+  }
+
+  function resetQuizState(quiz) {
+    quiz.phase = 'idle';
+    quiz.questions = [];
+    quiz.index = 0;
+    quiz.correct = 0;
+    quiz.score = 0;
+    quiz.selected = null;
+    quiz.answered = false;
+  }
+
+  function gamePageHtml(title, description, stageHtml) {
+    return `
+      <div class="page page-game">
+        <div class="game-shell">
+          <button type="button" class="game-back" data-go="games">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 12H5M11 6L5 12L11 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            Ко всем играм
+          </button>
+
+          <div class="game-panel">
+            <div class="game-panel-header">
+              <h1 class="game-panel-title">${escapeHtml(title)}</h1>
+              <p class="game-panel-desc">${escapeHtml(description)}</p>
+            </div>
+            <div class="game-stage">
+              <div style="width:100%;">
+                ${stageHtml}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPatternCell(cell, extraClass) {
+    if (!cell) return `<div class="pf-cell is-missing ${extraClass || ''}">?</div>`;
+    const dots = Array.from({ length: cell.count }, () => '<i aria-hidden="true"></i>').join('');
+    return `
+      <div class="pf-cell ${extraClass || ''}">
+        <span class="pf-figure ${cell.shape} ${cell.color}" style="transform: rotate(${cell.rotation}deg)">${dots}</span>
+      </div>
+    `;
+  }
+
+  function quizStageHtml(kind) {
+    const config = QUIZ_CONFIG[kind];
+    const quiz = kind === 'number' ? state.numberLogic : state.patternFinder;
+
+    if (quiz.phase === 'idle') {
+      return `
+        <div class="arena-message">
+          <p class="arena-message-title">15 заданий подряд</p>
+          <p class="arena-message-text">${escapeHtml(config.desc)} Завершить сессию можно в любой момент, перейдя к другим играм.</p>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-quiz-start="${kind}">Начать</button>
+        </div>
+      `;
+    }
+
+    if (quiz.phase === 'result') {
+      return `
+        <div class="result-block">
+          <p class="result-label">Сессия завершена</p>
+          <p class="result-main">${quiz.score}<span class="unit">очков</span></p>
+          <p class="result-note">Правильных ответов: ${quiz.correct} из ${QUIZ_SIZE}.</p>
+          <div class="result-stats">
+            <div class="result-stat">
+              <span class="result-stat-value">${quiz.correct}</span>
+              <span class="result-stat-label">Верно</span>
+            </div>
+            <div class="result-stat">
+              <span class="result-stat-value">${quiz.best ?? '—'}</span>
+              <span class="result-stat-label">Лучший счёт</span>
+            </div>
+          </div>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-quiz-start="${kind}">Ещё раз</button>
+        </div>
+      `;
+    }
+
+    const question = quiz.questions[quiz.index];
+    let questionHtml;
+    if (kind === 'number') {
+      questionHtml = `
+        <p class="quiz-question-text">Какое число пропущено?</p>
+        <div class="number-terms">
+          ${question.terms.map(term => `<span class="number-term ${term === null ? 'is-hidden' : ''}">${term === null ? '?' : escapeHtml(String(term))}</span>`).join('')}
+        </div>
+      `;
+    } else {
+      questionHtml = `
+        <p class="quiz-question-text">Какая фигура должна стоять на месте «?»?</p>
+        <div class="pattern-grid">
+          ${question.cells.map(cell => renderPatternCell(cell)).join('')}
+        </div>
+      `;
+    }
+
+    const optionsHtml = question.options.map((option, index) => {
+      let classes = 'quiz-option';
+      if (quiz.answered) {
+        if (index === question.answerIndex) classes += ' is-correct';
+        else if (index === quiz.selected) classes += ' is-wrong';
+      }
+      const content = kind === 'number'
+        ? escapeHtml(String(option))
+        : renderPatternCell(option);
+      return `<button type="button" class="${classes}" data-quiz-option="${index}" ${quiz.answered ? 'disabled' : ''}>${content}</button>`;
+    }).join('');
+
+    return `
+      <div class="quiz-progress">Вопрос ${quiz.index + 1} из ${QUIZ_SIZE} · Очков ${quiz.score}</div>
+      ${questionHtml}
+      <div class="quiz-options">${optionsHtml}</div>
+      ${quiz.answered ? `
+        <div class="quiz-explanation">
+          <p><strong>${quiz.selected === question.answerIndex ? 'Верно.' : 'Неверно.'}</strong> ${escapeHtml(question.explanation)}</p>
+          <button type="button" class="btn btn-primary btn-sm" data-quiz-next="${kind}">Дальше</button>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function renderQuizGame(kind) {
+    const config = QUIZ_CONFIG[kind];
+    return gamePageHtml(config.title, config.desc, `<div id="quizStage">${quizStageHtml(kind)}</div>`);
+  }
+
+  function updateQuizStage(kind) {
+    const route = QUIZ_CONFIG[kind].route;
+    if (state.route !== route) return;
+    const stage = document.getElementById('quizStage');
+    if (!stage) { render(); return; }
+    stage.innerHTML = quizStageHtml(kind);
+  }
+
+  function startQuiz(kind) {
+    const quiz = kind === 'number' ? state.numberLogic : state.patternFinder;
+    resetQuizState(quiz);
+    quiz.phase = 'playing';
+    quiz.questions = Array.from({ length: QUIZ_SIZE }, (_, index) => (
+      kind === 'number' ? makeNumberQuestion(index) : makePatternQuestion(index)
+    ));
+    updateQuizStage(kind);
+  }
+
+  function answerQuiz(kind, optionIndex) {
+    const quiz = kind === 'number' ? state.numberLogic : state.patternFinder;
+    if (quiz.phase !== 'playing' || quiz.answered) return;
+    const question = quiz.questions[quiz.index];
+    if (!question || !Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= question.options.length) return;
+    quiz.selected = optionIndex;
+    quiz.answered = true;
+    if (optionIndex === question.answerIndex) {
+      quiz.correct += 1;
+      quiz.score += QUIZ_POINTS;
+    }
+    updateQuizStage(kind);
+  }
+
+  function advanceQuiz(kind) {
+    const quiz = kind === 'number' ? state.numberLogic : state.patternFinder;
+    if (quiz.phase !== 'playing' || !quiz.answered) return;
+    quiz.index += 1;
+    quiz.selected = null;
+    quiz.answered = false;
+    if (quiz.index >= QUIZ_SIZE) {
+      quiz.phase = 'result';
+      if (quiz.best === null || quiz.score > quiz.best) quiz.best = quiz.score;
+      updateQuizStage(kind);
+      submitScore(QUIZ_CONFIG[kind].gameKey, quiz.score).catch(() => {});
+      return;
+    }
+    updateQuizStage(kind);
+  }
+
+  function mathHudHtml() {
+    const m = state.mathRush;
+    return `
+      <div class="target-stats">
+        <span class="target-stat">Очки <strong>${m.score}</strong></span>
+        <span class="target-stat">Верно <strong>${m.correct}</strong></span>
+        <span class="target-stat">Ошибки <strong>${m.wrong}</strong></span>
+        <span class="target-stat">Пропущено <strong>${m.skipped}</strong></span>
+      </div>
+      <div class="target-timer ${m.timeLeft <= 10 ? 'is-low' : ''}" id="mathTimer" aria-live="off">${m.timeLeft} с</div>
+    `;
+  }
+
+  function mathStageHtml() {
+    const m = state.mathRush;
+    if (m.phase === 'idle') {
+      return `
+        <div class="arena-message">
+          <p class="arena-message-title">60 секунд на счёт</p>
+          <p class="arena-message-text">Решайте примеры на сложение, вычитание, умножение и деление. За верный ответ — 10 очков и бонус за серию. Пропуск не даёт очков.</p>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-math-start>Начать</button>
+        </div>
+      `;
+    }
+    if (m.phase === 'result') {
+      const total = m.correct + m.wrong + m.skipped;
+      return `
+        <div class="result-block">
+          <p class="result-label">Время вышло</p>
+          <p class="result-main">${m.score}<span class="unit">очков</span></p>
+          <p class="result-note">Решено верно ${m.correct} из ${total} примеров.</p>
+          <div class="result-stats">
+            <div class="result-stat"><span class="result-stat-value">${m.correct}</span><span class="result-stat-label">Верно</span></div>
+            <div class="result-stat"><span class="result-stat-value">${m.wrong}</span><span class="result-stat-label">Ошибки</span></div>
+            <div class="result-stat"><span class="result-stat-value">${m.skipped}</span><span class="result-stat-label">Пропуски</span></div>
+            <div class="result-stat"><span class="result-stat-value">${m.best ?? '—'}</span><span class="result-stat-label">Лучший счёт</span></div>
+          </div>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-math-start>Ещё раз</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="target-hud" id="mathHud">${mathHudHtml()}</div>
+      <p class="math-question" id="mathQuestion">${escapeHtml(m.question ? m.question.text : '')}</p>
+      <p class="math-feedback" id="mathFeedback">${escapeHtml(m.feedback)}</p>
+      <input class="math-input" id="mathAnswerInput" type="number" inputmode="numeric" placeholder="Ваш ответ" autocomplete="off" aria-label="Ответ на пример">
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary" data-math-check>Проверить</button>
+        <button type="button" class="btn btn-secondary" data-math-skip>Пропустить</button>
+      </div>
+    `;
+  }
+
+  function renderMathRushGame() {
+    return gamePageHtml('Математический спринт', 'Решайте как можно больше примеров за 60 секунд. Сложность растёт: от сложения и вычитания к умножению и делению.', `<div id="mathStage">${mathStageHtml()}</div>`);
+  }
+
+  function updateMathStage() {
+    if (state.route !== 'game-math-rush') return;
+    const stage = document.getElementById('mathStage');
+    if (!stage) { render(); return; }
+    stage.innerHTML = mathStageHtml();
+    const input = document.getElementById('mathAnswerInput');
+    if (input) input.focus();
+  }
+
+  function updateMathHud() {
+    if (state.route !== 'game-math-rush') return;
+    const hud = document.getElementById('mathHud');
+    if (hud) hud.innerHTML = mathHudHtml();
+  }
+
+  function clearMathTimer() {
+    clearInterval(state.mathRush.timerId);
+    state.mathRush.timerId = null;
+  }
+
+  function startMathRush() {
+    const m = state.mathRush;
+    clearMathTimer();
+    m.phase = 'playing';
+    m.timeLeft = 60;
+    m.correct = 0;
+    m.wrong = 0;
+    m.skipped = 0;
+    m.score = 0;
+    m.streak = 0;
+    m.feedback = '';
+    m.question = makeMathQuestion(0);
+    updateMathStage();
+    m.timerId = setInterval(() => {
+      m.timeLeft -= 1;
+      if (m.timeLeft <= 0) finishMathRush();
+      else updateMathHud();
+    }, 1000);
+  }
+
+  function nextMathQuestion() {
+    const m = state.mathRush;
+    const index = m.correct + m.wrong + m.skipped;
+    m.question = makeMathQuestion(index);
+    const questionEl = document.getElementById('mathQuestion');
+    if (questionEl) questionEl.textContent = m.question.text;
+    updateMathHud();
+  }
+
+  function checkMathAnswer() {
+    const m = state.mathRush;
+    if (m.phase !== 'playing') return;
+    const input = document.getElementById('mathAnswerInput');
+    const raw = input ? input.value.trim() : '';
+    if (raw === '' || !Number.isFinite(Number(raw))) return;
+    if (Number(raw) === m.question.answer) {
+      m.streak += 1;
+      m.correct += 1;
+      m.score += QUIZ_POINTS + Math.min(m.streak - 1, 5) * 2;
+      m.feedback = 'Верно!';
+    } else {
+      m.streak = 0;
+      m.wrong += 1;
+      m.score = Math.max(0, m.score - 3);
+      m.feedback = `Неверно. Правильный ответ: ${m.question.answer}.`;
+    }
+    const feedbackEl = document.getElementById('mathFeedback');
+    if (feedbackEl) feedbackEl.textContent = m.feedback;
+    if (input) input.value = '';
+    nextMathQuestion();
+    const nextInput = document.getElementById('mathAnswerInput');
+    if (nextInput) nextInput.focus();
+  }
+
+  function skipMathQuestion() {
+    const m = state.mathRush;
+    if (m.phase !== 'playing') return;
+    m.streak = 0;
+    m.skipped += 1;
+    m.feedback = 'Пропущено. Следующий пример.';
+    nextMathQuestion();
+    const feedbackEl = document.getElementById('mathFeedback');
+    if (feedbackEl) feedbackEl.textContent = m.feedback;
+  }
+
+  function finishMathRush() {
+    const m = state.mathRush;
+    clearMathTimer();
+    if (m.phase !== 'playing') return;
+    m.phase = 'result';
+    m.timeLeft = 0;
+    if (m.best === null || m.score > m.best) m.best = m.score;
+    updateMathStage();
+    submitScore('math_rush', m.score).catch(() => {});
+  }
+
+  function wordStageHtml() {
+    const w = state.wordScramble;
+    if (w.phase === 'idle') {
+      return `
+        <div class="arena-message">
+          <p class="arena-message-title">90 секунд на слова</p>
+          <p class="arena-message-text">Из перемешанных букв соберите слово. Длина слов растёт: от коротких к длинным. Подсказка стоит 3 очка.</p>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-word-start>Начать</button>
+        </div>
+      `;
+    }
+    if (w.phase === 'result') {
+      return `
+        <div class="result-block">
+          <p class="result-label">Сессия завершена</p>
+          <p class="result-main">${w.score}<span class="unit">очков</span></p>
+          <p class="result-note">Собрано слов: ${w.correct} из ${w.words.length}.</p>
+          <div class="result-stats">
+            <div class="result-stat"><span class="result-stat-value">${w.correct}</span><span class="result-stat-label">Слов</span></div>
+            <div class="result-stat"><span class="result-stat-value">${w.best ?? '—'}</span><span class="result-stat-label">Лучший счёт</span></div>
+          </div>
+        </div>
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary" data-word-start>Ещё раз</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="word-hud">
+        <span>Слово ${w.index + 1} из ${w.words.length}</span>
+        <span class="word-hud-score">Очки ${w.score}</span>
+        <span class="target-timer ${w.timeLeft <= 10 ? 'is-low' : ''}" id="wordTimer">${w.timeLeft} с</span>
+      </div>
+      <p class="quiz-question-text">Соберите слово из букв:</p>
+      <div class="word-letters">
+        ${w.scrambled.map(letter => `<span class="word-letter">${escapeHtml(letter)}</span>`).join('')}
+      </div>
+      <p class="word-feedback" id="wordFeedback">${escapeHtml(w.feedback)}</p>
+      <input class="word-input" id="wordInput" type="text" placeholder="Ваше слово" autocomplete="off" aria-label="Собранное слово">
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary" data-word-check>Проверить</button>
+        <button type="button" class="btn btn-secondary" data-word-hint ${w.hintUsed ? 'disabled' : ''}>Подсказка (−3)</button>
+      </div>
+    `;
+  }
+
+  function renderWordScrambleGame() {
+    return gamePageHtml('Собери слово', 'За 90 секунд восстановите слова из перемешанных букв. Сложность растёт по длине слова, подсказка уменьшает счёт.', `<div id="wordStage">${wordStageHtml()}</div>`);
+  }
+
+  function updateWordStage() {
+    if (state.route !== 'game-word-scramble') return;
+    const stage = document.getElementById('wordStage');
+    if (!stage) { render(); return; }
+    stage.innerHTML = wordStageHtml();
+    const input = document.getElementById('wordInput');
+    if (input) input.focus();
+  }
+
+  function clearWordTimer() {
+    clearInterval(state.wordScramble.timerId);
+    state.wordScramble.timerId = null;
+  }
+
+  function startWordScramble() {
+    const w = state.wordScramble;
+    clearWordTimer();
+    w.phase = 'playing';
+    w.timeLeft = 90;
+    w.words = makeWordList();
+    w.index = 0;
+    w.correct = 0;
+    w.score = 0;
+    w.hintUsed = false;
+    w.feedback = '';
+    w.scrambled = scrambleWord(w.words[0] || '');
+    updateWordStage();
+    w.timerId = setInterval(() => {
+      w.timeLeft -= 1;
+      if (w.timeLeft <= 0) finishWordScramble();
+      else {
+        const timer = document.getElementById('wordTimer');
+        if (timer) {
+          timer.textContent = `${w.timeLeft} с`;
+          timer.classList.toggle('is-low', w.timeLeft <= 10);
+        }
+      }
+    }, 1000);
+  }
+
+  function checkWordAnswer() {
+    const w = state.wordScramble;
+    if (w.phase !== 'playing') return;
+    const input = document.getElementById('wordInput');
+    const guess = input ? input.value.trim().toLowerCase() : '';
+    if (!guess) return;
+    const word = w.words[w.index] || '';
+    if (guess === word.toLowerCase()) {
+      w.correct += 1;
+      w.score += w.hintUsed ? QUIZ_POINTS - 3 : QUIZ_POINTS;
+      w.index += 1;
+      w.hintUsed = false;
+      if (w.index >= w.words.length) {
+        finishWordScramble();
+        return;
+      }
+      w.scrambled = scrambleWord(w.words[w.index] || '');
+      w.feedback = 'Верно. Следующее слово:';
+      updateWordStage();
+      return;
+    }
+    w.feedback = 'Не подходит. Попробуйте ещё раз.';
+    const feedback = document.getElementById('wordFeedback');
+    if (feedback) feedback.textContent = w.feedback;
+    if (input) { input.value = ''; input.focus(); }
+  }
+
+  function useWordHint() {
+    const w = state.wordScramble;
+    if (w.phase !== 'playing' || w.hintUsed) return;
+    w.hintUsed = true;
+    w.score = Math.max(0, w.score - 3);
+    const word = w.words[w.index] || '';
+    w.feedback = `Подсказка: первая буква «${word.charAt(0)}», всего ${word.length} букв.`;
+    updateWordStage();
+  }
+
+  function finishWordScramble() {
+    const w = state.wordScramble;
+    clearWordTimer();
+    if (w.phase !== 'playing') return;
+    w.phase = 'result';
+    w.timeLeft = 0;
+    if (w.best === null || w.score > w.best) w.best = w.score;
+    updateWordStage();
+    submitScore('word_scramble', w.score).catch(() => {});
+  }
+
+  // --------------------------------------------------
   // Routing & rendering
   // --------------------------------------------------
   function parseRoute() {
@@ -1748,6 +2602,10 @@
     if (path === 'games/reaction') return 'game-reaction';
     if (path === 'games/memory') return 'game-memory';
     if (path === 'games/target') return 'game-target';
+    if (path === 'games/number-logic') return 'game-number-logic';
+    if (path === 'games/math-rush') return 'game-math-rush';
+    if (path === 'games/word-scramble') return 'game-word-scramble';
+    if (path === 'games/pattern-finder') return 'game-pattern-finder';
     if (path === 'leaderboard') return 'leaderboard';
     if (path === 'auth') return 'auth';
     if (path === 'admin') return 'admin';
@@ -1787,6 +2645,18 @@
         state.target.phase = 'idle';
         state.target.targets = [];
       }
+    }
+    if (prevRoute === 'game-math-rush') {
+      clearMathTimer();
+      if (state.mathRush.phase === 'playing') state.mathRush.phase = 'idle';
+    }
+    if (prevRoute === 'game-word-scramble') {
+      clearWordTimer();
+      if (state.wordScramble.phase === 'playing') state.wordScramble.phase = 'idle';
+    }
+    if (prevRoute === 'game-number-logic' || prevRoute === 'game-pattern-finder') {
+      const quiz = prevRoute === 'game-number-logic' ? state.numberLogic : state.patternFinder;
+      if (quiz.phase === 'playing') { quiz.phase = 'idle'; quiz.answered = false; }
     }
   }
 
@@ -1863,6 +2733,10 @@
       case 'game-reaction': html = renderReactionGame(); break;
       case 'game-memory': html = renderMemoryGame(); break;
       case 'game-target': html = renderTargetGame(); break;
+      case 'game-number-logic': html = renderQuizGame('number'); break;
+      case 'game-math-rush': html = renderMathRushGame(); break;
+      case 'game-word-scramble': html = renderWordScrambleGame(); break;
+      case 'game-pattern-finder': html = renderQuizGame('pattern'); break;
       case 'leaderboard': html = renderLeaderboardPage(); break;
       case 'auth': html = renderAuthPage(); break;
       case 'admin': html = renderAdminPage(); break;
@@ -1876,6 +2750,12 @@
     root.innerHTML = html;
 
     // Highlight nav
+    const accountLink = document.getElementById('sidebarAccountLink');
+    if (accountLink) {
+      accountLink.href = state.user ? '#/profile' : '#/auth';
+      const accountLabel = document.getElementById('sidebarAccountLabel');
+      if (accountLabel) accountLabel.textContent = state.user ? 'Аккаунт' : 'Войти';
+    }
     const navRoute = state.route.startsWith('game-') ? 'games' : (state.route === 'leaderboard' ? 'games' : state.route);
     document.querySelectorAll('[data-route]').forEach(link => {
       link.classList.toggle('is-active', link.getAttribute('data-route') === navRoute);
@@ -2068,6 +2948,7 @@
                   <th>Реакция</th>
                   <th>Память</th>
                   <th>Точность</th>
+                  <th>Новые игры</th>
                   <th>Статус</th>
                   <th>Действия</th>
                 </tr>
@@ -2084,6 +2965,16 @@
                     <td>${u.scores?.reaction ? `${u.scores.reaction} мс` : '—'}</td>
                     <td>${u.scores?.memory ? `ур. ${u.scores.memory}` : '—'}</td>
                     <td>${u.scores?.target ? `${u.scores.target}` : '—'}</td>
+                    <td>${(() => {
+                      const labels = {
+                        number_logic: 'Логика', math_rush: 'Спринт',
+                        word_scramble: 'Слова', pattern_finder: 'Фигуры',
+                      };
+                      const items = Object.keys(labels)
+                        .filter(key => u.scores && u.scores[key] !== undefined)
+                        .map(key => `${labels[key]} ${u.scores[key]}`);
+                      return items.length ? escapeHtml(items.join(', ')) : '—';
+                    })()}</td>
                     <td>
                       <span class="status-pill ${u.status === 'banned' ? 'is-banned' : (u.status === 'review' ? 'is-review' : 'is-active')}">
                         ${u.status === 'banned' ? 'Забанен' : (u.status === 'review' ? 'На проверке' : 'Активен')}
@@ -2100,7 +2991,7 @@
                       </div>
                     </td>
                   </tr>
-                `).join('') : `<tr><td colspan="7" class="admin-empty">Пользователей пока нет.</td></tr>`}
+                `).join('') : `<tr><td colspan="8" class="admin-empty">Пользователей пока нет.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -2283,6 +3174,10 @@
           ${renderLeaderboardCard('Скорость реакции', 'Лучшее время (меньше — лучше)', reaction, (r) => `${r.best_value} мс`)}
           ${renderLeaderboardCard('Последовательность', 'Лучший уровень', memory, (r) => `ур. ${r.best_value}`)}
           ${renderLeaderboardCard('Точный выбор', 'Лучший счёт', target, (r) => `${r.best_value} очков`)}
+          ${renderLeaderboardCard('Числовая логика', 'Лучший счёт (больше — лучше)', d.number_logic || [], (r) => `${r.best_value} очков`)}
+          ${renderLeaderboardCard('Математический спринт', 'Лучший счёт (больше — лучше)', d.math_rush || [], (r) => `${r.best_value} очков`)}
+          ${renderLeaderboardCard('Собери слово', 'Лучший счёт (больше — лучше)', d.word_scramble || [], (r) => `${r.best_value} очков`)}
+          ${renderLeaderboardCard('Найди закономерность', 'Лучший счёт (больше — лучше)', d.pattern_finder || [], (r) => `${r.best_value} очков`)}
         </div>
       </div>
     `;
@@ -2417,8 +3312,38 @@
         if (game === 'reaction') window.location.hash = '#/games/reaction';
         if (game === 'memory') window.location.hash = '#/games/memory';
         if (game === 'target') window.location.hash = '#/games/target';
+        if (game === 'number-logic') window.location.hash = '#/games/number-logic';
+        if (game === 'math-rush') window.location.hash = '#/games/math-rush';
+        if (game === 'word-scramble') window.location.hash = '#/games/word-scramble';
+        if (game === 'pattern-finder') window.location.hash = '#/games/pattern-finder';
         return;
       }
+
+      const quizStart = target.closest('[data-quiz-start]');
+      if (quizStart) {
+        startQuiz(quizStart.getAttribute('data-quiz-start'));
+        return;
+      }
+      const quizOption = target.closest('[data-quiz-option]');
+      if (quizOption) {
+        const route = state.route;
+        const kind = route === 'game-number-logic' ? 'number' : (route === 'game-pattern-finder' ? 'pattern' : null);
+        if (kind) answerQuiz(kind, Number(quizOption.getAttribute('data-quiz-option')));
+        return;
+      }
+      const quizNext = target.closest('[data-quiz-next]');
+      if (quizNext) {
+        advanceQuiz(quizNext.getAttribute('data-quiz-next'));
+        return;
+      }
+
+      if (target.closest('[data-math-start]')) { startMathRush(); return; }
+      if (target.closest('[data-math-check]')) { checkMathAnswer(); return; }
+      if (target.closest('[data-math-skip]')) { skipMathQuestion(); return; }
+
+      if (target.closest('[data-word-start]')) { startWordScramble(); return; }
+      if (target.closest('[data-word-check]')) { checkWordAnswer(); return; }
+      if (target.closest('[data-word-hint]')) { useWordHint(); return; }
 
       const passwordToggle = target.closest('#passwordToggle');
       if (passwordToggle) {
@@ -2503,7 +3428,7 @@
       const dayTab = target.closest('[data-day]');
       if (dayTab) {
         state.scheduleDay = dayTab.getAttribute('data-day');
-        render();
+        updateScheduleContent();
         return;
       }
 
@@ -2514,7 +3439,7 @@
         if (v === 'day' || v === 'week') {
           state.scheduleView = v;
           saveScheduleView(v);
-          render();
+          updateScheduleContent();
         }
         return;
       }
@@ -2666,6 +3591,19 @@
 
     // Keyboard support for reaction area
     document.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        const active = document.activeElement;
+        if (active && active.id === 'mathAnswerInput' && state.route === 'game-math-rush') {
+          event.preventDefault();
+          checkMathAnswer();
+          return;
+        }
+        if (active && active.id === 'wordInput' && state.route === 'game-word-scramble') {
+          event.preventDefault();
+          checkWordAnswer();
+          return;
+        }
+      }
       if (state.route !== 'game-reaction') return;
       const area = document.getElementById('reactionArea');
       if (!area) return;
@@ -2739,9 +3677,8 @@
 
     // Keep "current / next lesson" indicators fresh without heavy polling.
     setInterval(() => {
-      if (state.route === 'dashboard' || state.route === 'schedule') {
-        render();
-      }
+      if (state.route === 'schedule') updateScheduleContent();
+      else if (state.route === 'dashboard') updateDashboardLive();
     }, 60000);
   }
 
