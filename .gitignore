@@ -1,6 +1,28 @@
+# Dependencies
 node_modules/
+
+# Environment
 .env
-.env.local
+.env.*
+!.env.example
+
+# OS
 .DS_Store
-venv/
+Thumbs.db
+
+# Python
+*.py
 __pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Development files
+AGENTS.md
+ANTISLOP.md
+DESIGN.md
+NEWGAMES.md
+TEACHERSFEATURES.md
+SPECS.md
+PROGRESS.md
+SETUP.md
