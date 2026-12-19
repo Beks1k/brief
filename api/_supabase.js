@@ -106,10 +106,29 @@ export async function requireAdmin(req) {
 export async function requireTeacher(req) {
   const auth = await getAuthedProfile(req);
   if (auth.error) return auth;
-  if (auth.profile.role !== 'teacher' && auth.profile.role !== 'admin') {
+  const profile = auth.profile;
+  if (profile.role !== 'teacher' && profile.role !== 'admin') {
     return { error: 'Forbidden', status: 403 };
   }
-  return auth;
+  if (profile.status === 'banned') {
+    return {
+      error: 'banned',
+      status: 403,
+      reason: profile.review_reason || 'Причина не указана. Обратитесь к администратору.'
+    };
+  }
+  if (profile.role === 'teacher' && profile.status === 'review') {
+    return {
+      error: 'pending',
+      status: 403,
+      message: 'Аккаунт учителя ожидает подтверждения администратором.'
+    };
+  }
+  const maintenance = await getMaintenance(auth.admin);
+  if (maintenance.enabled && profile.role !== 'admin') {
+    return { error: 'maintenance', status: 403, maintenance };
+  }
+  return { ...auth, maintenance };
 }
 
 export async function getMaintenance(admin) {

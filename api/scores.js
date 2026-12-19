@@ -7,6 +7,22 @@ import {
   silentBan,
 } from './_score-guard.js';
 
+// History is telemetry for the teacher statistics page: never let a missing
+// game_history table turn an otherwise saved score into an error response.
+async function recordGameHistory(admin, userId, game, value) {
+  try {
+    const { error } = await admin.from('game_history').insert({
+      user_id: userId,
+      game,
+      value,
+      played_at: new Date().toISOString(),
+    });
+    if (error) console.warn('[scores] game_history insert failed:', error.message);
+  } catch (e) {
+    console.warn('[scores] game_history insert failed:', e && e.message ? e.message : e);
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
 
@@ -72,6 +88,9 @@ export default async function handler(req, res) {
     }
 
     if (!shouldUpdate) {
+      // A valid play is still part of the teacher's game history even when it
+      // does not beat the stored personal best.
+      await recordGameHistory(admin, user.id, game, value);
       return json(res, 200, { ok: true, updated: false, best_value: existing.best_value });
     }
 
@@ -92,6 +111,7 @@ export default async function handler(req, res) {
       console.error('[scores] database error:', error.message);
       return json(res, 500, { error: 'Не удалось сохранить результат.' });
     }
+    await recordGameHistory(admin, user.id, game, value);
     return json(res, 200, { ok: true, updated: true, best_value: value });
   } catch (e) {
     // Always answer with our own JSON shape, never let the runtime emit the

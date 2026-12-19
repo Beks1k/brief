@@ -57,6 +57,13 @@
             </svg>
             <span>Игры</span>
           </a>
+          <a class="nav-link nav-teacher-only" href="#/teacher" data-route="teacher">
+            <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 5.5H20V18.5H4z" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M8 10H16M8 14H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span>Учитель</span>
+          </a>
           <a class="nav-link" href="#/profile" data-route="profile" id="sidebarAccountLink">
             <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.6"/>
@@ -96,6 +103,10 @@
         <p class="footer-links">
           <a href="#/leaderboard" class="footer-link">Лидеры игр</a>
           <span aria-hidden="true">·</span>
+          <a href="#/teacher-auth" class="footer-link" id="footerTeacherAuthLink">Портал учителя</a>
+          <span aria-hidden="true">·</span>
+          <a href="#/teacher" class="footer-link" id="footerTeacherHubLink" style="display:none;">Кабинет учителя</a>
+          <span aria-hidden="true">·</span>
           <a href="#/profile" class="footer-link" id="footerAuthLink">Профиль</a>
           <span aria-hidden="true">·</span>
           <a href="#/admin" class="footer-link" id="footerAdminLink" style="display:none;">Админ</a>
@@ -125,6 +136,13 @@
           <path d="M9 7V11M7 9H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
         <span>Игры</span>
+      </a>
+      <a class="mobile-nav-link nav-teacher-only" href="#/teacher" data-route="teacher">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 5.5H20V18.5H4z" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M8 10H16M8 14H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>Учитель</span>
       </a>
     </nav>
   </div>

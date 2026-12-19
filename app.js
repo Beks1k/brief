@@ -23,6 +23,29 @@
   const AUTH_TOKEN_KEY = 'brief_sl165_token';
   const AUTH_USER_KEY = 'brief_sl165_user';
 
+  // Server-enforced score limits. Values outside min/max are rejected; values
+  // beyond a plausible threshold are treated as suspicious and silently
+  // moderated. Keep in sync with api/_score-guard.js and api/_teacher-data.js.
+  const GAME_THRESHOLDS = {
+    reaction:       { min: 80,  max: 5000, better: 'lower',  suspiciousBelow: 120, note: 'быстрее 120 мс' },
+    memory:         { min: 1,   max: 12,   better: 'higher', suspiciousAbove: 10,  note: 'уровень выше 10' },
+    target:         { min: 1,   max: 400,  better: 'higher', suspiciousAbove: 220, note: 'счёт выше 220' },
+    number_logic:   { min: 0,   max: 150,  better: 'higher', note: 'максимум 150 очков' },
+    math_rush:      { min: 0,   max: 2000, better: 'higher', note: 'максимум 2000 очков' },
+    word_scramble:  { min: 0,   max: 150,  better: 'higher', note: 'максимум 150 очков' },
+    pattern_finder: { min: 0,   max: 150,  better: 'higher', note: 'максимум 150 очков' },
+  };
+  const GAME_LABELS = {
+    reaction: 'Скорость реакции', memory: 'Последовательность', target: 'Точный выбор',
+    number_logic: 'Числовая логика', math_rush: 'Математический спринт',
+    word_scramble: 'Собери слово', pattern_finder: 'Найди закономерность',
+  };
+  const PRESENTATION_GAMES = {
+    reaction: 'game-reaction', memory: 'game-memory', target: 'game-target',
+    'number-logic': 'game-number-logic', 'math-rush': 'game-math-rush',
+    'word-scramble': 'game-word-scramble', 'pattern-finder': 'game-pattern-finder',
+  };
+
   function getSchedules() {
     return window.BRIEF_SCHEDULES || {};
   }
@@ -125,6 +148,36 @@
     wordScramble: {
       phase: 'idle', timeLeft: 90, words: [], index: 0, correct: 0,
       score: 0, hintUsed: false, scrambled: [], feedback: '', timerId: null, best: null,
+    },
+    // Teacher area
+    presentation: false,
+    presentParticipant: 1,
+    teacher: {
+      stats: null,
+      statsLoading: false,
+      statsError: null,
+      board: null,
+      boardLoading: false,
+      boardError: null,
+      notes: [],
+      notesLoading: false,
+      notesError: null,
+      activeNoteId: null,
+      noteStatus: '',
+      noteSaveTimer: null,
+      sets: [],
+      setsLoading: false,
+      setsError: null,
+      editingSetId: null,
+      practice: null,
+      tools: {
+        min: '1', max: '100', lastNumber: null,
+        names: 'Алия\nБек\nДана', pickedName: null,
+        countdownSeconds: '300', countdownLeft: 300, countdownRunning: false, countdownId: null,
+        stopwatchMs: 0, stopwatchRunning: false, stopwatchId: null, stopwatchStartedAt: 0,
+        choices: 'Да,Нет,Может быть', pickedChoice: null,
+        wheelNames: 'Алия,Бек,Дана,Ерлан', wheelRotation: 0, wheelResult: null,
+      },
     },
   };
 
@@ -237,6 +290,40 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function isTeacherRole(user) {
+    return Boolean(user && (user.role === 'teacher' || user.role === 'admin'));
+  }
+
+  function scoreIsAccepted(game, value) {
+    const cfg = GAME_THRESHOLDS[game];
+    const n = Number(value);
+    if (!cfg || !Number.isFinite(n)) return false;
+    if (n < cfg.min || n > cfg.max) return false;
+    if (cfg.suspiciousBelow !== undefined && n < cfg.suspiciousBelow) return false;
+    if (cfg.suspiciousAbove !== undefined && n > cfg.suspiciousAbove) return false;
+    return true;
+  }
+
+  function renderThresholdNote() {
+    return `
+      <div class="threshold-note" role="note">
+        <strong>Пороги результатов.</strong>
+        Реакция засчитывается от 120 мс; последовательность — до 10 уровня; точный выбор — до 220 очков.
+        Значения вне порога не сохраняются в рейтинге.
+      </div>
+    `;
+  }
+
+  function initials(name) {
+    const parts = String(name || 'Учитель').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'У';
+    return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
+  }
+
+  function renderAvatar(name, extraClass) {
+    return `<span class="teacher-avatar ${extraClass || ''}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;
   }
 
   // In-app dialogs instead of native confirm()/prompt()/alert().
@@ -973,9 +1060,11 @@
           'Короткие упражнения на реакцию, память и точность. Чтобы сохранить результат в рейтинге, войдите в аккаунт.',
           renderMetaDate()
         )}
-        <div style="margin-bottom: 20px;">
+        <div style="margin-bottom: 20px; display:flex; gap:12px; flex-wrap:wrap;">
           <a class="btn btn-secondary btn-sm" href="#/leaderboard">Таблица лидеров</a>
+          ${isTeacherRole(state.user) ? `<a class="btn btn-secondary btn-sm" href="#/teacher-leaderboard">Рейтинг учителей</a>` : ''}
         </div>
+        ${renderThresholdNote()}
 
         <div class="games-grid">
           <article class="game-card">
@@ -1175,7 +1264,7 @@
           <div class="game-panel">
             <div class="game-panel-header">
               <h1 class="game-panel-title">Скорость реакции</h1>
-              <p class="game-panel-desc">Нажмите на область, когда она станет зелёной. Слишком раннее нажатие не засчитывается.</p>
+              <p class="game-panel-desc">Нажмите на область, когда она станет зелёной. Слишком раннее нажатие не засчитывается. Результаты быстрее 120 мс не сохраняются.</p>
             </div>
             <div class="game-stage">
               <div class="reaction-area ${areaClass}" id="reactionArea" role="button" tabindex="0" aria-label="Область теста реакции">
@@ -1193,6 +1282,7 @@
   }
 
   function reactionComment(ms) {
+    if (ms < 120) return 'Слишком быстро для человеческой реакции (порог 120 мс). Попробуйте ещё раз.';
     if (ms < 200) return 'Очень быстрый ответ.';
     if (ms < 260) return 'Отличный результат.';
     if (ms < 340) return 'Хорошая реакция.';
@@ -2594,11 +2684,770 @@
   }
 
   // --------------------------------------------------
+  // Teacher area
+  // --------------------------------------------------
+  function teacherAccessDenied() {
+    return `
+      <div class="page">
+        <div class="panel"><div class="panel-body">
+          <p class="empty-text" style="max-width:none;">Доступ только для учителей. Войдите через портал учителя.</p>
+          <p><a class="btn btn-secondary btn-sm" href="#/teacher-auth">Портал учителя</a></p>
+        </div></div>
+      </div>
+    `;
+  }
+
+  function formatGameValue(game, value) {
+    if (value === null || value === undefined || value === '') return '—';
+    if (game === 'reaction') return `${value} мс`;
+    if (game === 'memory') return `ур. ${value}`;
+    return `${value} очков`;
+  }
+
+  function renderTeacherHub() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const cards = [
+      { route: 'teacher-stats', icon: '📊', title: 'Личная статистика', desc: 'Игры, рекорды, средние баллы, история и достижения.' },
+      { route: 'teacher-leaderboard', icon: '🏆', title: 'Рейтинг учителей', desc: 'Отдельная таблица только для учителей. Ученики в ней не участвуют.' },
+      { route: 'teacher-training', icon: '📚', title: 'Личные тренировки', desc: 'Словари и вопросы с ответами. Приватные наборы для практики.' },
+      { route: 'teacher-notes', icon: '📝', title: 'Заметки', desc: 'Планы уроков и идеи с автоматическим сохранением.' },
+      { route: 'teacher-tools', icon: '🧰', title: 'Инструменты', desc: 'Генератор чисел, выбор имени, таймер, секундомер, колесо.' },
+      { route: 'present/reaction', icon: '▶️', title: 'Режим показа', desc: 'Полный экран, крупные элементы и несколько участников на одном устройстве.' },
+    ];
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader(
+          'Учитель',
+          'Личный кабинет',
+          'Игры, тренировки и инструменты для вас — без классов, домашних заданий и приглашений.',
+          renderMetaDate()
+        )}
+        <div class="teacher-grid">
+          ${cards.map(c => `
+            <a class="teacher-card" href="#/${c.route}" data-route-link="${c.route}">
+              <span class="teacher-card-icon" aria-hidden="true">${c.icon}</span>
+              <h2 class="teacher-card-title">${escapeHtml(c.title)}</h2>
+              <p class="teacher-card-desc">${escapeHtml(c.desc)}</p>
+              <span class="teacher-card-arrow" aria-hidden="true">→</span>
+            </a>
+          `).join('')}
+        </div>
+        ${renderThresholdNote()}
+      </div>
+    `;
+  }
+
+  function loadTeacherStats() {
+    if (!state.user) return;
+    state.teacher.statsLoading = true;
+    state.teacher.statsError = null;
+    if (state.route === 'teacher-stats') render();
+    apiFetch('/api/teacher-stats', { method: 'GET' }).then(data => {
+      state.teacher.stats = data;
+      state.teacher.statsLoading = false;
+      if (state.route === 'teacher-stats') render();
+    }).catch(e => {
+      state.teacher.statsLoading = false;
+      state.teacher.statsError = e.message || 'Не удалось загрузить статистику.';
+      if (state.route === 'teacher-stats') render();
+    });
+  }
+
+  function renderTeacherStatsPage() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const t = state.teacher;
+    const s = t.stats || {};
+    const best = Object.entries(s.best || {});
+    const average = s.average || {};
+    const achievements = s.achievements || [];
+    const progress = s.progress || [];
+    const history = s.history || [];
+    const unlocked = achievements.filter(a => a.unlocked).length;
+
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader(
+          'Учитель',
+          'Личная статистика',
+          'Только ваши игры и результаты — без данных классов и домашних заданий.',
+          renderMetaDate()
+        )}
+        <div style="margin-bottom:20px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshTeacherStatsBtn">Обновить</button>
+          <a class="btn btn-secondary btn-sm" href="#/teacher">Кабинет учителя</a>
+        </div>
+        ${t.statsLoading ? `<div class="panel"><p class="info-empty">Загружаем статистику…</p></div>` : ''}
+        ${t.statsError ? `<div class="form-message error">${escapeHtml(t.statsError)}</div>` : ''}
+        <div class="teacher-summary">
+          <div><span>Всего игр</span><strong>${Number(s.totalGames) || 0}</strong></div>
+          <div><span>Рекордов</span><strong>${best.length}</strong></div>
+          <div><span>Достижений</span><strong>${unlocked}/${achievements.length}</strong></div>
+          <div><span>Любимая игра</span><strong>${escapeHtml(GAME_LABELS[s.favoriteGame] || '—')}</strong></div>
+        </div>
+        <section class="panel" style="margin-top:20px;">
+          <div class="panel-header"><div><h2 class="panel-title">Лучшие и средние результаты</h2><p class="panel-subtitle">По каждой игре отдельно</p></div></div>
+          <div class="panel-body">
+            ${best.length ? `<div class="teacher-score-grid">${best.map(([game, value]) => `
+              <div class="teacher-score-item">
+                <span>${escapeHtml(GAME_LABELS[game] || game)}</span>
+                <strong>${escapeHtml(formatGameValue(game, value))}</strong>
+                <small>среднее: ${escapeHtml(formatGameValue(game, average[game]))}</small>
+              </div>
+            `).join('')}</div>` : `<p class="info-empty">Сыграйте в игру, чтобы появилась статистика.</p>`}
+          </div>
+        </section>
+        <section class="panel" style="margin-top:20px;">
+          <div class="panel-header"><div><h2 class="panel-title">Достижения</h2><p class="panel-subtitle">Открываются за личные результаты</p></div></div>
+          <div class="panel-body">
+            <div class="achievement-grid">
+              ${achievements.length ? achievements.map(a => `
+                <div class="achievement ${a.unlocked ? 'is-unlocked' : ''}">
+                  <span class="achievement-badge">${a.unlocked ? '★' : '○'}</span>
+                  <div><strong>${escapeHtml(a.title)}</strong><p>${escapeHtml(a.description)}</p></div>
+                </div>
+              `).join('') : `<p class="info-empty">Список достижений появится после загрузки.</p>`}
+            </div>
+          </div>
+        </section>
+        <section class="panel" style="margin-top:20px;">
+          <div class="panel-header"><div><h2 class="panel-title">Прогресс за 14 дней</h2><p class="panel-subtitle">Количество игр по дням</p></div></div>
+          <div class="panel-body">
+            <div class="teacher-progress-chart">
+              ${progress.length ? progress.map(p => {
+                const count = Math.max(0, Math.min(20, Number(p.games) || 0));
+                return `<div class="teacher-progress-day" title="${escapeHtml(p.date)}: ${count} игр"><span style="height:${Math.max(4, count * 12)}%"></span><small>${escapeHtml(String(p.date).slice(5))}</small></div>`;
+              }).join('') : `<p class="info-empty">Нет данных за последние 14 дней.</p>`}
+            </div>
+          </div>
+        </section>
+        <section class="panel" style="margin-top:20px;">
+          <div class="panel-header"><div><h2 class="panel-title">История игр</h2><p class="panel-subtitle">Последние 50 попыток</p></div></div>
+          <div class="panel-body">
+            ${history.length ? `
+              <div class="table-wrap"><table class="data-table">
+                <thead><tr><th>Игра</th><th>Результат</th><th>Дата</th></tr></thead>
+                <tbody>${history.map(h => `
+                  <tr><td>${escapeHtml(GAME_LABELS[h.game] || h.label || h.game)}</td><td>${escapeHtml(formatGameValue(h.game, h.value))}</td><td>${escapeHtml(h.played_at ? new Date(h.played_at).toLocaleString('ru-RU') : '—')}</td></tr>
+                `).join('')}</tbody>
+              </table></div>
+            ` : `<p class="info-empty">История пока пуста.</p>`}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function loadTeacherBoard() {
+    if (!state.user) return;
+    state.teacher.boardLoading = true;
+    state.teacher.boardError = null;
+    if (state.route === 'teacher-leaderboard') render();
+    apiFetch('/api/teacher-leaderboard', { method: 'GET' }).then(data => {
+      state.teacher.board = data;
+      state.teacher.boardLoading = false;
+      if (state.route === 'teacher-leaderboard') render();
+    }).catch(e => {
+      state.teacher.boardLoading = false;
+      state.teacher.boardError = e.message || 'Не удалось загрузить рейтинг учителей.';
+      if (state.route === 'teacher-leaderboard') render();
+    });
+  }
+
+  function renderTeacherBoardCard(title, meta, rows, formatScore) {
+    return `
+      <section class="leaderboard-card">
+        <div class="leaderboard-card-header">
+          <h2 class="leaderboard-card-title">${escapeHtml(title)}</h2>
+          <p class="leaderboard-card-meta">${escapeHtml(meta)}</p>
+        </div>
+        ${(!rows || !rows.length) ? `<p class="leaderboard-empty">Пока нет результатов учителей.</p>` : `
+          <ol class="leaderboard-list">
+            ${rows.map((r, i) => `
+              <li class="leaderboard-row">
+                <span class="leaderboard-rank">${r.rank || i + 1}</span>
+                ${renderAvatar(r.name, 'is-small')}
+                <div>
+                  <p class="leaderboard-name">${escapeHtml(r.name || 'Учитель')}</p>
+                  <p class="leaderboard-class">${Number(r.achievements) ? `${r.achievements} достижений` : 'Учитель'}</p>
+                </div>
+                <span class="leaderboard-score">${escapeHtml(formatScore(r))}</span>
+              </li>
+            `).join('')}
+          </ol>
+        `}
+      </section>
+    `;
+  }
+
+  function renderTeacherLeaderboardPage() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const t = state.teacher;
+    const b = t.board || {};
+    const games = b.games || {};
+    const personal = b.personal || {};
+    const overallPoints = (p) => `${Math.round(Number(p.points) || 0)} б.`;
+    const personalText = personal.overall_rank
+      ? `Вы №${personal.overall_rank} в общем рейтинге · ${overallPoints(personal)}`
+      : 'Ваш результат пока не попал в рейтинг.';
+
+    return `
+      <div class="page page-leaderboard">
+        ${renderPageHeader(
+          'Учитель',
+          'Рейтинг учителей',
+          'Отдельная таблица только для аккаунтов учителей. Результаты учеников здесь не показываются.',
+          renderMetaDate()
+        )}
+        <div style="margin-bottom:20px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+          <div class="user-pill"><span class="user-pill-dot" aria-hidden="true"></span><span>${escapeHtml(personalText)}</span></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshTeacherBoardBtn">Обновить</button>
+        </div>
+        ${t.boardLoading ? `<div class="panel"><p class="info-empty">Загружаем рейтинг…</p></div>` : ''}
+        ${t.boardError ? `<div class="form-message error">${escapeHtml(t.boardError)}</div>` : ''}
+        ${renderTeacherBoardCard('Общий рейтинг', 'Нормализованные очки + достижения', b.overall || [], overallPoints)}
+        <div class="leaderboard-grid">
+          ${renderTeacherBoardCard('Скорость реакции', 'Меньше мс — лучше', games.reaction || [], r => `${r.best_value} мс`)}
+          ${renderTeacherBoardCard('Последовательность', 'Больше уровень — лучше', games.memory || [], r => `ур. ${r.best_value}`)}
+          ${renderTeacherBoardCard('Точный выбор', 'Больше очков — лучше', games.target || [], r => `${r.best_value} очков`)}
+          ${renderTeacherBoardCard('Числовая логика', 'Больше очков — лучше', games.number_logic || [], r => `${r.best_value} очков`)}
+          ${renderTeacherBoardCard('Математический спринт', 'Больше очков — лучше', games.math_rush || [], r => `${r.best_value} очков`)}
+          ${renderTeacherBoardCard('Собери слово', 'Больше очков — лучше', games.word_scramble || [], r => `${r.best_value} очков`)}
+          ${renderTeacherBoardCard('Найди закономерность', 'Больше очков — лучше', games.pattern_finder || [], r => `${r.best_value} очков`)}
+        </div>
+      </div>
+    `;
+  }
+
+  function loadTeacherNotes() {
+    if (!state.user) return;
+    state.teacher.notesLoading = true;
+    state.teacher.notesError = null;
+    if (state.route === 'teacher-notes') render();
+    apiFetch('/api/teacher-notes', { method: 'GET' }).then(data => {
+      state.teacher.notes = data.notes || [];
+      if (!state.teacher.notes.some(n => n.id === state.teacher.activeNoteId)) {
+        state.teacher.activeNoteId = state.teacher.notes[0]?.id || null;
+      }
+      state.teacher.notesLoading = false;
+      if (state.route === 'teacher-notes') render();
+    }).catch(e => {
+      state.teacher.notesLoading = false;
+      state.teacher.notesError = e.message || 'Не удалось загрузить заметки.';
+      if (state.route === 'teacher-notes') render();
+    });
+  }
+
+  function renderTeacherNotesPage() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const t = state.teacher;
+    const notes = t.notes || [];
+    const active = notes.find(n => n.id === t.activeNoteId) || notes[0] || null;
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader('Учитель', 'Личные заметки', 'Планы уроков и идеи. Заметки видны только вам и сохраняются автоматически.', renderMetaDate())}
+        <div class="notes-layout">
+          <aside class="notes-list panel">
+            <div class="panel-header"><div><h2 class="panel-title">Заметки</h2><p class="panel-subtitle">${notes.length} шт.</p></div></div>
+            <div class="panel-body">
+              <button type="button" class="btn btn-primary btn-sm" id="teacherNoteNew">Новая заметка</button>
+              ${t.notesLoading ? `<p class="info-empty">Загрузка…</p>` : ''}
+              ${t.notesError ? `<p class="form-message error">${escapeHtml(t.notesError)}</p>` : ''}
+              <div class="teacher-note-items">
+                ${notes.map(n => `
+                  <button type="button" class="teacher-note-item ${active && n.id === active.id ? 'is-active' : ''}" data-teacher-note-id="${escapeHtml(n.id)}">
+                    <strong>${escapeHtml(n.title || 'Без названия')}</strong>
+                    <small>${n.updated_at ? new Date(n.updated_at).toLocaleDateString('ru-RU') : ''}</small>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </aside>
+          <section class="panel notes-editor">
+            ${active ? `
+              <div class="panel-header"><div><h2 class="panel-title">Редактор</h2><p class="panel-subtitle" id="noteSaveStatus">${escapeHtml(t.noteStatus || 'Изменения сохраняются автоматически')}</p></div></div>
+              <div class="panel-body form-stack">
+                <div><label class="field-label" for="noteTitle">Заголовок</label><input class="field-input" id="noteTitle" type="text" maxlength="200" value="${escapeHtml(active.title || '')}"></div>
+                <div><label class="field-label" for="noteBody">Текст</label><textarea class="field-input field-textarea" id="noteBody" rows="16" maxlength="20000">${escapeHtml(active.body || '')}</textarea></div>
+                <div class="form-actions">
+                  <button type="button" class="btn btn-danger btn-sm" id="teacherNoteDelete">Удалить</button>
+                  <a class="btn btn-secondary btn-sm" href="#/teacher">К кабинету</a>
+                </div>
+              </div>
+            ` : `
+              <div class="panel-body"><p class="info-empty">Заметок пока нет. Нажмите «Новая заметка».</p></div>
+            `}
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function parseTeacherSetItems(kind, raw) {
+    const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+    if (!lines.length) throw new Error('Добавьте хотя бы один элемент.');
+    if (lines.length > 100) throw new Error('Максимум 100 элементов в наборе.');
+    if (kind === 'vocabulary') {
+      return lines.map(line => {
+        const parts = line.split('|').map(s => s.trim());
+        if (parts.length < 2 || !parts[0] || !parts[1]) {
+          throw new Error('Формат строки: слово | перевод.');
+        }
+        return { term: parts[0].slice(0, 200), definition: parts.slice(1).join('|').trim().slice(0, 1000) };
+      });
+    }
+    return lines.map(line => {
+      const parts = line.split('|').map(s => s.trim());
+      if (parts.length < 3 || !parts[0] || !parts[1]) {
+        throw new Error('Формат строки: вопрос | вариант1,вариант2 | номер ответа.');
+      }
+      const options = parts[1].split(',').map(s => s.trim()).filter(Boolean).slice(0, 6);
+      if (options.length < 2) throw new Error('Нужно минимум два варианта ответа.');
+      const answerRaw = parts[2];
+      const numeric = Number(answerRaw);
+      const answer = Number.isInteger(numeric) && numeric >= 1 && numeric <= options.length
+        ? numeric - 1
+        : answerRaw;
+      return { question: parts[0].slice(0, 500), options: options.map(o => o.slice(0, 300)), answer };
+    });
+  }
+
+  function renderTeacherTrainingPage() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const t = state.teacher;
+    const sets = t.sets || [];
+    const editing = sets.find(s => s.id === t.editingSetId) || null;
+    const kind = editing ? editing.kind : 'vocabulary';
+    const itemsText = editing
+      ? (editing.kind === 'vocabulary'
+        ? (editing.items || []).map(i => `${i.term} | ${i.definition}`).join('\n')
+        : (editing.items || []).map(i => `${i.question} | ${i.options.join(',')} | ${typeof i.answer === 'number' ? i.answer + 1 : i.answer}`).join('\n'))
+      : '';
+    const hint = kind === 'vocabulary'
+      ? 'Одна строка на слово: <code>слово | перевод</code>.'
+      : 'Одна строка на вопрос: <code>вопрос | А,Б,В | 2</code> (номер ответа или его текст).';
+    const practice = t.practice;
+    const item = practice ? practice.items[practice.index] : null;
+
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader('Учитель', 'Личные тренировки', 'Создавайте словари и вопросы с ответами, тренируйтесь по сохранённым материалам. Всё приватно.', renderMetaDate())}
+        <div class="teacher-training-layout">
+          <section class="panel">
+            <div class="panel-header"><div><h2 class="panel-title">${editing ? 'Изменить набор' : 'Новый набор'}</h2><p class="panel-subtitle">${editing ? escapeHtml(editing.title) : 'Словарь или вопросы'}</p></div></div>
+            <div class="panel-body">
+              <form class="form-stack" id="teacherSetForm">
+                <div><label class="field-label" for="teacherSetTitle">Название</label><input class="field-input" id="teacherSetTitle" type="text" maxlength="200" required value="${escapeHtml(editing ? editing.title : '')}"></div>
+                <div><label class="field-label" for="teacherSetDescription">Описание</label><input class="field-input" id="teacherSetDescription" type="text" maxlength="500" value="${escapeHtml(editing ? editing.description || '' : '')}"></div>
+                <div><label class="field-label" for="teacherSetKind">Тип</label>
+                  <select class="class-select" id="teacherSetKind">
+                    <option value="vocabulary" ${kind === 'vocabulary' ? 'selected' : ''}>Словарь</option>
+                    <option value="quiz" ${kind === 'quiz' ? 'selected' : ''}>Вопросы и ответы</option>
+                  </select>
+                </div>
+                <div><label class="field-label" for="teacherSetItems">Элементы</label>
+                  <textarea class="field-input field-textarea" id="teacherSetItems" rows="10" required placeholder="${kind === 'vocabulary' ? 'мама | mother' : 'Столица Казахстана? | Астана,Алматы,Шымкент | 1'}">${escapeHtml(itemsText)}</textarea>
+                  <p class="field-hint">${hint}</p>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Сохранить' : 'Создать'}</button>
+                  ${editing ? `<button type="button" class="btn btn-secondary btn-sm" id="teacherSetCancel">Отмена</button>` : ''}
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header"><div><h2 class="panel-title">Мои наборы</h2><p class="panel-subtitle">${sets.length} шт.</p></div></div>
+            <div class="panel-body">
+              ${t.setsLoading ? `<p class="info-empty">Загрузка…</p>` : ''}
+              ${t.setsError ? `<p class="form-message error">${escapeHtml(t.setsError)}</p>` : ''}
+              ${sets.length ? `<div class="teacher-set-list">${sets.map(s => `
+                <div class="teacher-set-item">
+                  <div><strong>${escapeHtml(s.title)}</strong><small>${s.kind === 'quiz' ? 'Вопросы' : 'Словарь'} · ${(s.items || []).length} элементов</small>${s.description ? `<p>${escapeHtml(s.description)}</p>` : ''}</div>
+                  <div class="teacher-set-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" data-teacher-practice-start="${escapeHtml(s.id)}">Тренироваться</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-teacher-set-edit="${escapeHtml(s.id)}">Изменить</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-teacher-set-delete="${escapeHtml(s.id)}">Удалить</button>
+                  </div>
+                </div>
+              `).join('')}</div>` : `<p class="info-empty">Наборов пока нет.</p>`}
+            </div>
+          </section>
+        </div>
+
+        <section class="panel" style="margin-top:20px;">
+          <div class="panel-header"><div><h2 class="panel-title">Практика</h2><p class="panel-subtitle">${practice ? escapeHtml(GAME_LABELS[practice.title] || practice.title || 'Набор') : 'Выберите набор выше'}</p></div></div>
+          <div class="panel-body">
+            ${practice && item ? `
+              <div class="teacher-practice">
+                <p class="practice-counter">${practice.index + 1} / ${practice.items.length} · верно: ${practice.correct}</p>
+                ${practice.kind === 'vocabulary' ? `
+                  <p class="practice-question">${escapeHtml(item.term)}</p>
+                  ${practice.revealed ? `<p class="practice-answer">${escapeHtml(item.definition)}</p>` : `<button type="button" class="btn btn-secondary" data-teacher-practice-reveal>Показать перевод</button>`}
+                ` : `
+                  <p class="practice-question">${escapeHtml(item.question)}</p>
+                  <div class="practice-options">
+                    ${item.options.map((opt, idx) => `
+                      <button type="button" class="btn btn-secondary ${practice.revealed && idx === (typeof item.answer === 'number' ? item.answer : -1) ? 'is-correct' : ''}" data-teacher-practice-option="${idx}">${escapeHtml(opt)}</button>
+                    `).join('')}
+                  </div>
+                  ${practice.revealed ? `<p class="practice-answer">Правильный ответ: ${escapeHtml(typeof item.answer === 'number' ? item.options[item.answer] : item.answer)}</p>` : ''}
+                `}
+                <div class="form-actions">
+                  ${practice.revealed ? `<button type="button" class="btn btn-primary" data-teacher-practice-next>${practice.index + 1 >= practice.items.length ? 'Завершить' : 'Дальше'}</button>` : ''}
+                  <button type="button" class="btn btn-ghost btn-sm" data-teacher-practice-stop>Выйти</button>
+                </div>
+              </div>
+            ` : `<p class="info-empty">Нажмите «Тренироваться» у любого набора.</p>`}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function loadTeacherSets() {
+    if (!state.user) return;
+    state.teacher.setsLoading = true;
+    state.teacher.setsError = null;
+    if (state.route === 'teacher-training') render();
+    apiFetch('/api/teacher-sets', { method: 'GET' }).then(data => {
+      state.teacher.sets = data.sets || [];
+      state.teacher.setsLoading = false;
+      if (state.route === 'teacher-training') render();
+    }).catch(e => {
+      state.teacher.setsLoading = false;
+      state.teacher.setsError = e.message || 'Не удалось загрузить наборы.';
+      if (state.route === 'teacher-training') render();
+    });
+  }
+
+  function splitToolNames(raw, fallback) {
+    const list = String(raw || '').split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+    return list.length ? list.slice(0, 100) : (fallback || ['Участник']);
+  }
+
+  function teacherWheelGradient(names) {
+    const colors = ['#1F6A5A', '#B4544A', '#A06A2C', '#5C676C', '#2E7D5B', '#7A8488'];
+    const list = splitToolNames(names, ['Участник']);
+    const step = 360 / list.length;
+    return `conic-gradient(${list.map((_, i) => `${colors[i % colors.length]} ${(i * step).toFixed(2)}deg ${((i + 1) * step).toFixed(2)}deg`).join(',')})`;
+  }
+
+  function formatStopwatch(ms) {
+    const total = Math.max(0, Math.floor(ms / 10));
+    const minutes = String(Math.floor(total / 6000)).padStart(2, '0');
+    const seconds = String(Math.floor(total / 100) % 60).padStart(2, '0');
+    const hundredths = String(total % 100).padStart(2, '0');
+    return `${minutes}:${seconds}.${hundredths}`;
+  }
+
+  function renderTeacherToolsPage() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const t = state.teacher.tools;
+    const wheelNames = splitToolNames(t.wheelNames, ['Участник']);
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader('Учитель', 'Инструменты', 'Шесть простых инструментов для урока. Класс и аккаунты учеников не нужны.', renderMetaDate())}
+        <div class="teacher-tools-grid">
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Случайное число</h2><p class="panel-subtitle">Диапазон по вашим настройкам</p></div></div>
+            <div class="panel-body form-stack">
+              <div class="tool-inline"><label class="field-label" for="toolNumberMin">От</label><input class="field-input" id="toolNumberMin" type="number" value="${escapeHtml(t.min)}"></div>
+              <div class="tool-inline"><label class="field-label" for="toolNumberMax">До</label><input class="field-input" id="toolNumberMax" type="number" value="${escapeHtml(t.max)}"></div>
+              <button type="button" class="btn btn-primary" data-tool-action="number">Сгенерировать</button>
+              <p class="tool-result" id="toolNumberResult">${t.lastNumber === null ? '—' : escapeHtml(String(t.lastNumber))}</p>
+            </div>
+          </section>
+
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Выбор ученика</h2><p class="panel-subtitle">Список имён, по одному на строку</p></div></div>
+            <div class="panel-body form-stack">
+              <textarea class="field-input field-textarea" id="toolNames" rows="5">${escapeHtml(t.names)}</textarea>
+              <button type="button" class="btn btn-primary" data-tool-action="name">Выбрать</button>
+              <p class="tool-result" id="toolNameResult">${t.pickedName ? escapeHtml(t.pickedName) : '—'}</p>
+            </div>
+          </section>
+
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Таймер</h2><p class="panel-subtitle">Обратный отсчёт</p></div></div>
+            <div class="panel-body form-stack">
+              <div class="tool-inline"><label class="field-label" for="toolCountdownSeconds">Секунд</label><input class="field-input" id="toolCountdownSeconds" type="number" min="1" max="86400" value="${escapeHtml(t.countdownSeconds)}"></div>
+              <p class="tool-result" id="toolCountdownDisplay">${formatStopwatch(t.countdownLeft * 1000)}</p>
+              <div class="form-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-tool-action="countdown-start">${t.countdownRunning ? 'Пауза' : 'Старт'}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-tool-action="countdown-reset">Сброс</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Секундомер</h2><p class="panel-subtitle">Точность до 0,01 с</p></div></div>
+            <div class="panel-body form-stack">
+              <p class="tool-result" id="toolStopwatchDisplay">${formatStopwatch(t.stopwatchMs)}</p>
+              <div class="form-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-tool-action="stopwatch-start">${t.stopwatchRunning ? 'Пауза' : 'Старт'}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-tool-action="stopwatch-reset">Сброс</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Случайный выбор</h2><p class="panel-subtitle">Один вариант из списка</p></div></div>
+            <div class="panel-body form-stack">
+              <input class="field-input" id="toolChoices" type="text" value="${escapeHtml(t.choices)}" placeholder="Вариант1,Вариант2">
+              <button type="button" class="btn btn-primary" data-tool-action="choice">Выбрать</button>
+              <p class="tool-result" id="toolChoiceResult">${t.pickedChoice ? escapeHtml(t.pickedChoice) : '—'}</p>
+            </div>
+          </section>
+
+          <section class="panel tool-card">
+            <div class="panel-header"><div><h2 class="panel-title">Колесо выбора</h2><p class="panel-subtitle">${wheelNames.length} секторов</p></div></div>
+            <div class="panel-body form-stack">
+              <input class="field-input" id="toolWheelNames" type="text" value="${escapeHtml(t.wheelNames)}" placeholder="Имя1,Имя2,Имя3">
+              <button type="button" class="btn btn-primary" data-tool-action="wheel">Крутить</button>
+              <div class="teacher-wheel"><div class="teacher-wheel-disc" id="wheelDisc" style="background:${teacherWheelGradient(t.wheelNames)};transform:rotate(${t.wheelRotation}deg);"><span class="teacher-wheel-pointer" aria-hidden="true"></span></div></div>
+              <p class="tool-result" id="toolWheelResult">${t.wheelResult ? escapeHtml(t.wheelResult) : '—'}</p>
+            </div>
+          </section>
+        </div>
+        <p><a class="btn btn-secondary btn-sm" href="#/teacher">К кабинету учителя</a></p>
+      </div>
+    `;
+  }
+
+  function renderPresentationControls() {
+    return `
+      <div class="presentation-controls" aria-label="Управление режимом показа">
+        <span class="presentation-participant">Участник <strong>${state.presentParticipant}</strong></span>
+        <button type="button" class="btn btn-sm" data-present-action="fullscreen">Полный экран</button>
+        <button type="button" class="btn btn-sm" data-present-action="next">Следующий участник</button>
+        <button type="button" class="btn btn-sm" data-present-action="restart">Заново</button>
+        <button type="button" class="btn btn-sm" data-present-action="exit">Выйти</button>
+      </div>
+    `;
+  }
+
+  function stopCountdownTimer() {
+    if (state.teacher.tools.countdownId) clearInterval(state.teacher.tools.countdownId);
+    state.teacher.tools.countdownId = null;
+    state.teacher.tools.countdownRunning = false;
+  }
+
+  function updateCountdownDisplay() {
+    const el = document.getElementById('toolCountdownDisplay');
+    if (el) el.textContent = formatStopwatch(state.teacher.tools.countdownLeft * 1000);
+    const btn = document.querySelector('[data-tool-action="countdown-start"]');
+    if (btn) btn.textContent = state.teacher.tools.countdownRunning ? 'Пауза' : 'Старт';
+  }
+
+  function startCountdownTimer() {
+    const t = state.teacher.tools;
+    if (t.countdownRunning) { stopCountdownTimer(); updateCountdownDisplay(); return; }
+    if (t.countdownLeft <= 0) {
+      const secs = Number(document.getElementById('toolCountdownSeconds')?.value || t.countdownSeconds);
+      t.countdownLeft = Math.min(86400, Math.max(1, Number.isFinite(secs) ? Math.round(secs) : 300));
+    }
+    t.countdownRunning = true;
+    t.countdownId = setInterval(() => {
+      t.countdownLeft = Math.max(0, t.countdownLeft - 1);
+      updateCountdownDisplay();
+      if (t.countdownLeft === 0) stopCountdownTimer();
+    }, 1000);
+    updateCountdownDisplay();
+  }
+
+  function stopStopwatchTimer() {
+    const t = state.teacher.tools;
+    if (t.stopwatchId) clearInterval(t.stopwatchId);
+    t.stopwatchId = null;
+    t.stopwatchRunning = false;
+  }
+
+  function updateStopwatchDisplay() {
+    const el = document.getElementById('toolStopwatchDisplay');
+    if (el) el.textContent = formatStopwatch(state.teacher.tools.stopwatchMs);
+    const btn = document.querySelector('[data-tool-action="stopwatch-start"]');
+    if (btn) btn.textContent = state.teacher.tools.stopwatchRunning ? 'Пауза' : 'Старт';
+  }
+
+  function startStopwatchTimer() {
+    const t = state.teacher.tools;
+    if (t.stopwatchRunning) {
+      t.stopwatchMs += Date.now() - t.stopwatchStartedAt;
+      stopStopwatchTimer();
+      updateStopwatchDisplay();
+      return;
+    }
+    t.stopwatchRunning = true;
+    t.stopwatchStartedAt = Date.now();
+    t.stopwatchId = setInterval(() => {
+      t.stopwatchMs += Date.now() - t.stopwatchStartedAt;
+      t.stopwatchStartedAt = Date.now();
+      updateStopwatchDisplay();
+    }, 50);
+    updateStopwatchDisplay();
+  }
+
+  async function saveActiveNote() {
+    const t = state.teacher;
+    const titleEl = document.getElementById('noteTitle');
+    const bodyEl = document.getElementById('noteBody');
+    if (!titleEl || !bodyEl || !t.activeNoteId) return;
+    const noteId = t.activeNoteId;
+    const title = titleEl.value.slice(0, 200) || 'Без названия';
+    const body = bodyEl.value.slice(0, 20000);
+    const status = document.getElementById('noteSaveStatus');
+    if (status) status.textContent = 'Сохранение…';
+    try {
+      const data = await apiFetch('/api/teacher-notes', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: noteId, title, body })
+      });
+      const idx = t.notes.findIndex(n => n.id === noteId);
+      if (idx >= 0) t.notes[idx] = { ...t.notes[idx], ...(data.note || {}), title, body };
+      if (t.activeNoteId === noteId && status) status.textContent = 'Сохранено';
+    } catch (e) {
+      if (t.activeNoteId === noteId && status) status.textContent = e.message || 'Ошибка сохранения';
+    }
+  }
+
+  function flushNoteSave() {
+    const t = state.teacher;
+    if (t.noteSaveTimer) {
+      clearTimeout(t.noteSaveTimer);
+      t.noteSaveTimer = null;
+      saveActiveNote();
+    }
+  }
+
+  function resetPresentationSession() {
+    stopAllGameTimers();
+    state.reaction.phase = 'idle';
+    state.reaction.last = null;
+    state.reaction.attempts = [];
+    state.reaction.best = null;
+    resetMemory(false);
+    resetTarget();
+    state.numberLogic = { phase: 'idle', questions: [], index: 0, correct: 0, score: 0, selected: null, answered: false, best: null };
+    state.patternFinder = { phase: 'idle', questions: [], index: 0, correct: 0, score: 0, selected: null, answered: false, best: null };
+    state.mathRush = { phase: 'idle', timeLeft: 60, question: null, correct: 0, wrong: 0, skipped: 0, score: 0, streak: 0, feedback: '', timerId: null, best: null };
+    state.wordScramble = { phase: 'idle', timeLeft: 90, words: [], index: 0, correct: 0, score: 0, hintUsed: false, scrambled: [], feedback: '', timerId: null, best: null };
+  }
+
+  function cleanupTeacherOnLeave(prevRoute) {
+    if (prevRoute === 'teacher-tools') {
+      stopCountdownTimer();
+      stopStopwatchTimer();
+    }
+    if (prevRoute === 'teacher-notes') flushNoteSave();
+  }
+
+  function handleToolAction(action) {
+    const t = state.teacher.tools;
+    if (action === 'number') {
+      const min = Number(document.getElementById('toolNumberMin')?.value ?? t.min);
+      const max = Number(document.getElementById('toolNumberMax')?.value ?? t.max);
+      if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+      const low = Math.min(min, max);
+      const high = Math.max(min, max);
+      t.min = String(low);
+      t.max = String(high);
+      t.lastNumber = Math.floor(Math.random() * (high - low + 1)) + low;
+      const el = document.getElementById('toolNumberResult');
+      if (el) el.textContent = String(t.lastNumber);
+      return;
+    }
+    if (action === 'name') {
+      const names = splitToolNames(document.getElementById('toolNames')?.value ?? t.names);
+      t.names = document.getElementById('toolNames')?.value ?? t.names;
+      t.pickedName = names[Math.floor(Math.random() * names.length)];
+      const el = document.getElementById('toolNameResult');
+      if (el) el.textContent = t.pickedName;
+      return;
+    }
+    if (action === 'countdown-start') { startCountdownTimer(); return; }
+    if (action === 'countdown-reset') {
+      stopCountdownTimer();
+      const secs = Number(document.getElementById('toolCountdownSeconds')?.value || t.countdownSeconds);
+      t.countdownSeconds = String(secs);
+      t.countdownLeft = Math.min(86400, Math.max(1, Number.isFinite(secs) ? Math.round(secs) : 300));
+      updateCountdownDisplay();
+      return;
+    }
+    if (action === 'stopwatch-start') { startStopwatchTimer(); return; }
+    if (action === 'stopwatch-reset') {
+      stopStopwatchTimer();
+      t.stopwatchMs = 0;
+      updateStopwatchDisplay();
+      return;
+    }
+    if (action === 'choice') {
+      const input = document.getElementById('toolChoices')?.value ?? t.choices;
+      t.choices = input;
+      const choices = String(input).split(',').map(s => s.trim()).filter(Boolean);
+      if (!choices.length) return;
+      t.pickedChoice = choices[Math.floor(Math.random() * choices.length)];
+      const el = document.getElementById('toolChoiceResult');
+      if (el) el.textContent = t.pickedChoice;
+      return;
+    }
+    if (action === 'wheel') {
+      const input = document.getElementById('toolWheelNames')?.value ?? t.wheelNames;
+      t.wheelNames = input;
+      const names = splitToolNames(input, ['Участник']);
+      const idx = Math.floor(Math.random() * names.length);
+      t.wheelResult = names[idx];
+      t.wheelRotation += 360 * 5 + Math.floor(Math.random() * 360);
+      const disc = document.getElementById('wheelDisc');
+      if (disc) {
+        disc.style.transition = 'transform 2.4s cubic-bezier(.22,.7,.2,1)';
+        disc.style.background = teacherWheelGradient(input);
+        disc.style.transform = `rotate(${t.wheelRotation}deg)`;
+      }
+      const el = document.getElementById('toolWheelResult');
+      if (el) el.textContent = t.wheelResult;
+    }
+  }
+
+  function handlePresentationAction(action) {
+    if (action === 'fullscreen') {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+      return;
+    }
+    if (action === 'next') {
+      state.presentParticipant += 1;
+      resetPresentationSession();
+      render();
+      return;
+    }
+    if (action === 'restart') {
+      resetPresentationSession();
+      render();
+      return;
+    }
+    if (action === 'exit') {
+      state.presentation = false;
+      window.location.hash = '#/teacher';
+      state.route = 'teacher';
+      render({ scroll: true });
+    }
+  }
+
+  // --------------------------------------------------
   // Routing & rendering
   // --------------------------------------------------
   function parseRoute() {
     const hash = window.location.hash || '#/';
     const path = hash.replace(/^#\/?/, '').replace(/\/$/, '');
+    state.presentation = false;
+    if (path.startsWith('present/')) {
+      const game = path.slice('present/'.length);
+      if (PRESENTATION_GAMES[game]) {
+        state.presentation = true;
+        return PRESENTATION_GAMES[game];
+      }
+    }
     if (path === 'schedule') return 'schedule';
     if (path === 'games') return 'games';
     if (path === 'games/reaction') return 'game-reaction';
@@ -2610,6 +3459,13 @@
     if (path === 'games/pattern-finder') return 'game-pattern-finder';
     if (path === 'leaderboard') return 'leaderboard';
     if (path === 'auth') return 'auth';
+    if (path === 'teacher-auth') return 'teacher-auth';
+    if (path === 'teacher') return 'teacher';
+    if (path === 'teacher/stats') return 'teacher-stats';
+    if (path === 'teacher/leaderboard') return 'teacher-leaderboard';
+    if (path === 'teacher/training') return 'teacher-training';
+    if (path === 'teacher/notes') return 'teacher-notes';
+    if (path === 'teacher/tools') return 'teacher-tools';
     if (path === 'admin') return 'admin';
     if (path === 'profile') return 'profile';
     return 'dashboard';
@@ -2620,8 +3476,9 @@
     state.reaction.timeoutId = null;
 
     clearMemoryTimers();
-
     clearTargetTimers();
+    clearMathTimer();
+    clearWordTimer();
   }
 
   function cleanupGameOnLeave(prevRoute) {
@@ -2737,9 +3594,11 @@
     if (mobileHeader) mobileHeader.style.display = authed ? '' : 'none';
     if (mobileNav) mobileNav.style.display = authed ? '' : 'none';
     document.body.classList.toggle('is-auth', !authed);
+    document.body.classList.toggle('is-teacher', authed && isTeacherRole(state.user));
+    document.body.classList.toggle('is-presentation', Boolean(authed && state.presentation));
 
-    // Route guard: login first
-    const publicRoute = state.route === 'auth';
+    // Route guard: login first. The teacher portal is also a public auth page.
+    const publicRoute = state.route === 'auth' || state.route === 'teacher-auth';
     if (!state.authChecked) {
       root.innerHTML = `<div class="page"><div class="panel"><div class="panel-body"><p class="empty-text" style="max-width:none;">Загрузка…</p></div></div></div>`;
       return;
@@ -2755,8 +3614,13 @@
     if (state.user && state.route === 'auth' && authState.mode !== 'register' && authState.mode !== 'login') {
       // noop
     }
-    if (state.maintenance.enabled && state.user && state.user.role !== 'admin' && state.route !== 'auth' && state.route !== 'profile') {
+    if (state.maintenance.enabled && state.user && state.user.role !== 'admin' && !publicRoute && state.route !== 'profile') {
       root.innerHTML = renderBlockedPage({ kind: 'maintenance', reason: state.maintenance.message || '' });
+      return;
+    }
+    const isTeacherRoute = state.route === 'teacher' || state.route.startsWith('teacher-');
+    if ((isTeacherRoute || state.presentation) && !isTeacherRole(state.user)) {
+      root.innerHTML = teacherAccessDenied();
       return;
     }
 
@@ -2772,15 +3636,23 @@
       case 'game-word-scramble': html = renderWordScrambleGame(); break;
       case 'game-pattern-finder': html = renderQuizGame('pattern'); break;
       case 'leaderboard': html = renderLeaderboardPage(); break;
-      case 'auth': html = renderAuthPage(); break;
+      case 'auth':
+      case 'teacher-auth': html = renderAuthPage(); break;
+      case 'teacher': html = renderTeacherHub(); break;
+      case 'teacher-stats': html = renderTeacherStatsPage(); break;
+      case 'teacher-leaderboard': html = renderTeacherLeaderboardPage(); break;
+      case 'teacher-training': html = renderTeacherTrainingPage(); break;
+      case 'teacher-notes': html = renderTeacherNotesPage(); break;
+      case 'teacher-tools': html = renderTeacherToolsPage(); break;
       case 'admin': html = renderAdminPage(); break;
       case 'profile': html = renderProfilePage(); break;
       default: html = renderDashboard(); break;
     }
     // announcements banner on main app pages (own slot for targeted updates)
-    if (state.user && !['auth','admin'].includes(state.route)) {
+    if (state.user && !state.presentation && !['auth', 'teacher-auth', 'admin'].includes(state.route)) {
       html = `<div id="announcements-slot">${renderAnnouncementsBanner()}</div>` + html;
     }
+    if (state.presentation) html = renderPresentationControls() + html;
     root.innerHTML = html;
 
     // Highlight nav
@@ -2790,7 +3662,9 @@
       const accountLabel = document.getElementById('sidebarAccountLabel');
       if (accountLabel) accountLabel.textContent = state.user ? 'Аккаунт' : 'Войти';
     }
-    const navRoute = state.route.startsWith('game-') ? 'games' : (state.route === 'leaderboard' ? 'games' : state.route);
+    const navRoute = state.route.startsWith('game-') || state.route === 'leaderboard'
+      ? 'games'
+      : (state.route === 'teacher' || state.route.startsWith('teacher-') ? 'teacher' : state.route);
     document.querySelectorAll('[data-route]').forEach(link => {
       link.classList.toggle('is-active', link.getAttribute('data-route') === navRoute);
       const isActive = link.getAttribute('data-route') === navRoute;
@@ -2810,6 +3684,7 @@
     const newRoute = parseRoute();
     if (newRoute !== state.route) {
       cleanupGameOnLeave(state.route);
+      cleanupTeacherOnLeave(state.route);
       state.route = newRoute;
       if (newRoute === 'schedule') {
         const today = getTodayKey();
@@ -2817,8 +3692,12 @@
       }
       render({ scroll: true });
       if (newRoute === 'leaderboard') loadLeaderboard();
+      if (newRoute === 'teacher-stats') loadTeacherStats();
+      if (newRoute === 'teacher-leaderboard') loadTeacherBoard();
+      if (newRoute === 'teacher-notes') loadTeacherNotes();
+      if (newRoute === 'teacher-training') loadTeacherSets();
       if (newRoute === 'admin' && state.user && state.user.role === 'admin') loadAdminUsers();
-      if (state.user && newRoute !== 'auth') loadAnnouncements();
+      if (state.user && newRoute !== 'auth' && newRoute !== 'teacher-auth' && !state.presentation) loadAnnouncements();
     }
   }
 
@@ -2844,6 +3723,10 @@
   // Full client-side logout: token AND in-memory user must be cleared together,
   // otherwise the UI still behaves as logged-in until a page reload.
   function logout() {
+    cleanupTeacherOnLeave(state.route);
+    stopCountdownTimer();
+    stopStopwatchTimer();
+    state.presentation = false;
     clearAuth();
     state.user = null;
     state.authChecked = true;
@@ -2953,7 +3836,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Данные аккаунта</h2>
-              <p class="panel-subtitle">${u.role === 'admin' ? 'Администратор' : 'Ученик'}</p>
+              <p class="panel-subtitle">${u.role === 'admin' ? 'Администратор' : (u.role === 'teacher' ? 'Учитель' : 'Ученик')}</p>
             </div>
           </div>
           <div class="panel-body">
@@ -2963,6 +3846,7 @@
               <p style="font-size:15px; color:var(--ink);"><strong>Класс:</strong> ${escapeHtml(classLabel(u.class_key || ''))}</p>
               <p style="font-size:14px; color:var(--ink-muted);">Расписание и игры настроены под ваш класс. Для смены класса обратитесь к администратору.</p>
               ${u.role === 'admin' ? `<p><a class="btn btn-secondary btn-sm" href="#/admin">Открыть админ-панель</a></p>` : ''}
+              ${isTeacherRole(u) ? `<p><a class="btn btn-secondary btn-sm" href="#/teacher">Кабинет учителя</a></p>` : ''}
               <div class="form-actions">
                 <a class="btn btn-primary" href="#/">На главную</a>
                 <button type="button" class="btn btn-secondary" id="logoutBtn">Выйти</button>
@@ -3028,12 +3912,14 @@
                         ${u.status === 'banned' ? 'Забанен' : (u.status === 'review' ? 'На проверке' : 'Активен')}
                       </span>
                       ${u.role === 'admin' ? '<span class="status-pill is-admin">admin</span>' : ''}
+                      ${u.role === 'teacher' ? '<span class="status-pill is-teacher">учитель</span>' : ''}
                     </td>
                     <td>
                       <div class="admin-actions">
                         ${u.role !== 'admin' ? `
                           ${u.status !== 'banned' ? `<button type="button" class="btn btn-ghost btn-sm" data-admin-action="ban" data-user-id="${escapeHtml(u.id)}">Бан</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-admin-action="unban" data-user-id="${escapeHtml(u.id)}">Разбан</button>`}
-                          ${u.status === 'review' ? `<button type="button" class="btn btn-ghost btn-sm" data-admin-action="clear_review" data-user-id="${escapeHtml(u.id)}">Снять метку</button>` : ''}
+                          ${u.status === 'review' && u.role === 'teacher' ? `<button type="button" class="btn btn-ghost btn-sm" data-admin-action="approve_teacher" data-user-id="${escapeHtml(u.id)}">Подтвердить учителя</button>` : ''}
+                          ${u.status === 'review' && u.role !== 'teacher' ? `<button type="button" class="btn btn-ghost btn-sm" data-admin-action="clear_review" data-user-id="${escapeHtml(u.id)}">Снять метку</button>` : ''}
                           <button type="button" class="btn btn-ghost btn-sm" data-admin-action="reset_password" data-user-id="${escapeHtml(u.id)}" data-user-name="${escapeHtml(u.name || u.email || '')}">Сброс пароля</button>
                         ` : '<span class="field-hint">—</span>'}
                       </div>
@@ -3138,7 +4024,11 @@
 
   async function submitScore(game, value) {
     const auth = getAuth();
+    if (state.presentation) return { skipped: true, reason: 'presentation' };
     if (!auth.token || !state.user) return { skipped: true, reason: 'not-auth' };
+    // Client-side threshold check mirrors server moderation: implausible values
+    // are never sent to the signed-receipt endpoints.
+    if (!scoreIsAccepted(game, value)) return { ok: false, reason: 'threshold' };
     try {
       // The server signs a short-lived receipt for the earned score. The receipt
       // is authoritative: changing `value` in the final request is detected and
@@ -3277,18 +4167,24 @@
     }
 
     const isLogin = authState.mode === 'login';
+    const isTeacherPortal = state.route === 'teacher-auth';
+    const portalHint = isTeacherPortal
+      ? 'Портал учителя: заявка на регистрацию создаётся сразу, но вход откроется после подтверждения администратором.'
+      : 'Войдите, чтобы сохранять результаты в рейтинге. Для предпросмотра можно играть и без аккаунта.';
     return `
       <div class="page page-auth">
-        ${renderPageHeader('Аккаунт', isLogin ? 'Вход' : 'Регистрация', 'Войдите, чтобы сохранять результаты в рейтинге. Для предпросмотра можно играть и без аккаунта.', renderMetaDate())}
+        ${renderPageHeader(isTeacherPortal ? 'Учитель' : 'Аккаунт', isTeacherPortal ? (isLogin ? 'Вход учителя' : 'Регистрация учителя') : (isLogin ? 'Вход' : 'Регистрация'), portalHint, renderMetaDate())}
         <div class="panel auth-panel">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">${isLogin ? 'Вход в аккаунт' : 'Создать аккаунт'}</h2>
-              <p class="panel-subtitle">Email и пароль</p>
+              <h2 class="panel-title">${isTeacherPortal ? 'Портал учителя' : (isLogin ? 'Вход в аккаунт' : 'Создать аккаунт')}</h2>
+              <p class="panel-subtitle">${isTeacherPortal ? 'Личный кабинет, инструменты и отдельный рейтинг' : 'Email и пароль'}</p>
             </div>
           </div>
           <div class="panel-body">
             <form class="form-stack" id="authForm" novalidate>
+              ${isTeacherPortal && !isLogin ? `<input type="hidden" name="accountType" value="teacher">` : ''}
+              ${isTeacherPortal && !isLogin ? `<p class="field-hint">Класс выбирать не нужно. После регистрации администратор подтвердит аккаунт.</p>` : ''}
               ${!isLogin ? `
                 <div>
                   <label class="field-label" for="authName">Имя</label>
@@ -3310,7 +4206,7 @@
                 </div>
                 <p class="field-hint">Пароль хранится в Supabase Auth. Мы не храним его в коде приложения.</p>
               </div>
-              ${!isLogin ? `
+              ${!isLogin && !isTeacherPortal ? `
                 <div>
                   <label class="field-label" for="authClass">Класс</label>
                   <div class="select-wrap">
@@ -3328,6 +4224,10 @@
               </div>
               <p class="auth-switch">
                 ${isLogin ? `Нет аккаунта? <button type="button" id="switchAuthMode" data-auth-mode="register">Зарегистрироваться</button>` : `Уже есть аккаунт? <button type="button" id="switchAuthMode" data-auth-mode="login">Войти</button>`}
+                <span aria-hidden="true"> · </span>
+                ${isTeacherPortal
+                  ? `<button type="button" id="switchAuthPortal" data-auth-portal="student">Портал ученика</button>`
+                  : `<button type="button" id="switchAuthPortal" data-auth-portal="teacher">Войти как учитель</button>`}
               </p>
             </form>
           </div>
@@ -3466,6 +4366,9 @@
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'unban_user', userId }) });
             } else if (action === 'clear_review') {
               await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'clear_review', userId }) });
+            } else if (action === 'approve_teacher') {
+              await apiFetch('/api/admin-action', { method:'POST', body: JSON.stringify({ action:'approve_teacher', userId }) });
+              await showDialog({ title: 'Готово', message: 'Аккаунт учителя подтверждён.', mode: 'alert', confirmText: 'OK' });
             } else if (action === 'reset_password') {
               const newPass = await showDialog({
                 title: 'Сброс пароля',
@@ -3491,6 +4394,160 @@
         loadAdminUsers();
         return;
       }
+
+      // Teacher portal switch
+      const portalSwitch = target.closest('#switchAuthPortal');
+      if (portalSwitch) {
+        const portal = portalSwitch.getAttribute('data-auth-portal') === 'teacher' ? 'teacher-auth' : 'auth';
+        authState.error = null;
+        authState.success = null;
+        window.location.hash = `#/${portal}`;
+        if (state.route === portal) render();
+        return;
+      }
+      if (target.closest('#refreshTeacherStatsBtn')) { loadTeacherStats(); return; }
+      if (target.closest('#refreshTeacherBoardBtn')) { loadTeacherBoard(); return; }
+
+      // Personal notes
+      if (target.closest('#teacherNoteNew')) {
+        (async () => {
+          try {
+            flushNoteSave();
+            const data = await apiFetch('/api/teacher-notes', {
+              method: 'POST', body: JSON.stringify({ title: 'Новая заметка', body: '' })
+            });
+            if (data.note) {
+              state.teacher.notes.unshift(data.note);
+              state.teacher.activeNoteId = data.note.id;
+            }
+            state.teacher.noteStatus = 'Сохранено';
+            render();
+          } catch (e) {
+            state.teacher.notesError = e.message || 'Не удалось создать заметку.';
+            render();
+          }
+        })();
+        return;
+      }
+      const noteItem = target.closest('[data-teacher-note-id]');
+      if (noteItem) {
+        if (noteItem.getAttribute('data-teacher-note-id') !== state.teacher.activeNoteId) {
+          flushNoteSave();
+          state.teacher.activeNoteId = noteItem.getAttribute('data-teacher-note-id');
+          state.teacher.noteStatus = '';
+          render();
+        }
+        return;
+      }
+      if (target.closest('#teacherNoteDelete')) {
+        (async () => {
+          const ok = await showDialog({
+            title: 'Удалить заметку', message: 'Заметка будет удалена без возможности восстановления.',
+            mode: 'confirm', confirmText: 'Удалить', danger: true
+          });
+          if (!ok || !state.teacher.activeNoteId) return;
+          const id = state.teacher.activeNoteId;
+          try {
+            clearTimeout(state.teacher.noteSaveTimer);
+            state.teacher.noteSaveTimer = null;
+            await apiFetch('/api/teacher-notes', { method: 'DELETE', body: JSON.stringify({ id }) });
+            state.teacher.notes = state.teacher.notes.filter(n => n.id !== id);
+            state.teacher.activeNoteId = state.teacher.notes[0]?.id || null;
+            render();
+          } catch (e) {
+            state.teacher.notesError = e.message || 'Не удалось удалить заметку.';
+            render();
+          }
+        })();
+        return;
+      }
+
+      // Personal training sets
+      const setEdit = target.closest('[data-teacher-set-edit]');
+      if (setEdit) {
+        state.teacher.editingSetId = setEdit.getAttribute('data-teacher-set-edit');
+        render();
+        return;
+      }
+      if (target.closest('#teacherSetCancel')) {
+        state.teacher.editingSetId = null;
+        render();
+        return;
+      }
+      const setDelete = target.closest('[data-teacher-set-delete]');
+      if (setDelete) {
+        (async () => {
+          const ok = await showDialog({
+            title: 'Удалить набор', message: 'Набор и все его элементы будут удалены.',
+            mode: 'confirm', confirmText: 'Удалить', danger: true
+          });
+          if (!ok) return;
+          const id = setDelete.getAttribute('data-teacher-set-delete');
+          try {
+            await apiFetch('/api/teacher-sets', { method: 'DELETE', body: JSON.stringify({ id }) });
+            state.teacher.sets = state.teacher.sets.filter(s => s.id !== id);
+            if (state.teacher.editingSetId === id) state.teacher.editingSetId = null;
+            if (state.teacher.practice && state.teacher.practice.setId === id) state.teacher.practice = null;
+            render();
+          } catch (e) {
+            state.teacher.setsError = e.message || 'Не удалось удалить набор.';
+            render();
+          }
+        })();
+        return;
+      }
+      const practiceStart = target.closest('[data-teacher-practice-start]');
+      if (practiceStart) {
+        const id = practiceStart.getAttribute('data-teacher-practice-start');
+        const set = state.teacher.sets.find(s => s.id === id);
+        if (set && set.items && set.items.length) {
+          state.teacher.practice = {
+            setId: id, title: set.title, kind: set.kind,
+            items: set.items.slice().sort(() => Math.random() - 0.5),
+            index: 0, revealed: false, correct: 0,
+          };
+        }
+        render();
+        return;
+      }
+      if (target.closest('[data-teacher-practice-reveal]')) {
+        if (state.teacher.practice) { state.teacher.practice.revealed = true; render(); }
+        return;
+      }
+      const practiceOption = target.closest('[data-teacher-practice-option]');
+      if (practiceOption) {
+        const p = state.teacher.practice;
+        if (p && !p.revealed) {
+          const item = p.items[p.index];
+          const chosen = Number(practiceOption.getAttribute('data-teacher-practice-option'));
+          const answer = typeof item.answer === 'number' ? item.answer : item.options.indexOf(item.answer);
+          if (chosen === answer) p.correct += 1;
+          p.revealed = true;
+          render();
+        }
+        return;
+      }
+      if (target.closest('[data-teacher-practice-next]')) {
+        const p = state.teacher.practice;
+        if (p) {
+          if (p.index + 1 >= p.items.length) p.items = [];
+          else { p.index += 1; p.revealed = false; }
+          if (!p.items.length) state.teacher.practice = null;
+          render();
+        }
+        return;
+      }
+      if (target.closest('[data-teacher-practice-stop]')) {
+        state.teacher.practice = null;
+        render();
+        return;
+      }
+
+      // Teacher tools and presentation mode
+      const toolBtn = target.closest('[data-tool-action]');
+      if (toolBtn) { handleToolAction(toolBtn.getAttribute('data-tool-action')); return; }
+      const presentBtn = target.closest('[data-present-action]');
+      if (presentBtn) { handlePresentationAction(presentBtn.getAttribute('data-present-action')); return; }
 
       // Schedule day tabs
       const dayTab = target.closest('[data-day]');
@@ -3581,21 +4638,24 @@
           const formData = new FormData(form);
           const email = String(formData.get('email') || '').trim();
           const password = String(formData.get('password') || '');
+          const teacherPortal = state.route === 'teacher-auth';
           if (authState.mode === 'register') {
             const name = String(formData.get('name') || '').trim();
-            const classKey = String(formData.get('classKey') || state.selectedClass).trim();
-            const data = await apiFetch('/api/auth-register', { method: 'POST', body: JSON.stringify({ name, email, password, classKey }) });
+            const classKey = String(formData.get('classKey') || '').trim();
+            const accountType = String(formData.get('accountType') || (teacherPortal ? 'teacher' : 'student'));
+            const data = await apiFetch('/api/auth-register', { method: 'POST', body: JSON.stringify({ name, email, password, classKey, accountType }) });
             if (data.token && data.user) {
               saveAuth(data.token, data.user);
               state.user = data.user;
               state.blocked = null;
-              if (state.user.class_key) { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
+              if (state.user.class_key && state.user.role !== 'teacher') { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
               authState.loading = false;
               updateAuthFooter();
               if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
               await loadAnnouncements();
-              window.location.hash = '#/';
-              state.route = 'dashboard';
+              const target = teacherPortal && isTeacherRole(state.user) ? '#/teacher' : '#/';
+              window.location.hash = target;
+              state.route = target === '#/teacher' ? 'teacher' : 'dashboard';
               render({ scroll: true });
               return;
             }
@@ -3610,18 +4670,25 @@
             state.user = data.user;
             state.blocked = null;
             state.maintenance = data.maintenance || { enabled: false, message: '' };
-            if (state.user.class_key) { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
+            if (state.user.class_key && state.user.role !== 'teacher') { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
             authState.loading = false;
             updateAuthFooter();
             if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
             await loadAnnouncements();
-            window.location.hash = '#/';
-            state.route = 'dashboard';
+            const target = teacherPortal && isTeacherRole(state.user) ? '#/teacher' : '#/';
+            window.location.hash = target;
+            state.route = target === '#/teacher' ? 'teacher' : 'dashboard';
             render({ scroll: true });
             return;
           }
         } catch (e) {
           authState.loading = false;
+          if (e && e.data && e.data.error === 'pending') {
+            authState.error = e.data.message || 'Аккаунт учителя ожидает подтверждения администратором.';
+            authState.mode = 'login';
+            render();
+            return;
+          }
           if (e && e.status === 403 && e.data && (e.data.error === 'maintenance' || e.data.error === 'banned')) {
             state.maintenance = e.data.maintenance || state.maintenance;
             state.blocked = {
@@ -3634,6 +4701,43 @@
             return;
           }
           authState.error = e.message || 'Не удалось выполнить запрос.';
+          render();
+        }
+        return;
+      }
+
+      if (form.id === 'teacherSetForm') {
+        event.preventDefault();
+        const t = state.teacher;
+        const title = String(document.getElementById('teacherSetTitle')?.value || '').trim();
+        const description = String(document.getElementById('teacherSetDescription')?.value || '').trim();
+        const kind = String(document.getElementById('teacherSetKind')?.value || 'vocabulary');
+        const raw = document.getElementById('teacherSetItems')?.value || '';
+        if (!title) { t.setsError = 'Введите название набора.'; render(); return; }
+        let items;
+        try {
+          items = parseTeacherSetItems(kind, raw);
+        } catch (e) {
+          t.setsError = e.message;
+          render();
+          return;
+        }
+        try {
+          const editingId = t.editingSetId;
+          const data = await apiFetch('/api/teacher-sets', {
+            method: editingId ? 'PATCH' : 'POST',
+            body: JSON.stringify(editingId ? { id: editingId, title, description, kind, items } : { title, description, kind, items })
+          });
+          if (data.set) {
+            const idx = t.sets.findIndex(s => s.id === data.set.id);
+            if (idx >= 0) t.sets[idx] = data.set;
+            else t.sets.unshift(data.set);
+          }
+          t.editingSetId = null;
+          t.setsError = null;
+          render();
+        } catch (e) {
+          t.setsError = e.message || 'Не удалось сохранить набор.';
           render();
         }
         return;
@@ -3667,6 +4771,26 @@
           const el = document.getElementById('announcementStatus'); if (el) el.textContent = e.message || 'Ошибка';
         }
         return;
+      }
+    });
+
+    // Autosave notes and remember tool settings without rebuilding the page.
+    document.addEventListener('input', (event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLElement)) return;
+      if (state.route === 'teacher-notes' && (el.id === 'noteTitle' || el.id === 'noteBody')) {
+        const status = document.getElementById('noteSaveStatus');
+        if (status) status.textContent = 'Изменения сохраняются…';
+        if (state.teacher.noteSaveTimer) clearTimeout(state.teacher.noteSaveTimer);
+        state.teacher.noteSaveTimer = setTimeout(saveActiveNote, 700);
+        return;
+      }
+      if (state.route === 'teacher-tools') {
+        if (el.id === 'toolNumberMin') state.teacher.tools.min = el.value;
+        if (el.id === 'toolNumberMax') state.teacher.tools.max = el.value;
+        if (el.id === 'toolNames') state.teacher.tools.names = el.value;
+        if (el.id === 'toolChoices') state.teacher.tools.choices = el.value;
+        if (el.id === 'toolWheelNames') state.teacher.tools.wheelNames = el.value;
       }
     });
 
@@ -3720,6 +4844,14 @@
     if (adminLink) {
       adminLink.style.display = (state.user && state.user.role === 'admin') ? '' : 'none';
     }
+    const teacherAuthLink = document.getElementById('footerTeacherAuthLink');
+    if (teacherAuthLink) {
+      teacherAuthLink.style.display = isTeacherRole(state.user) ? 'none' : '';
+    }
+    const teacherHubLink = document.getElementById('footerTeacherHubLink');
+    if (teacherHubLink) {
+      teacherHubLink.style.display = isTeacherRole(state.user) ? '' : 'none';
+    }
   }
 
   // --------------------------------------------------
@@ -3730,7 +4862,8 @@
     if (initialized) return;
     initialized = true;
     const initialRoute = parseRoute();
-    state.route = initialRoute === 'auth' ? 'auth' : 'auth'; // login first
+    // Login first: both public auth portals are allowed, nothing else is.
+    state.route = initialRoute === 'teacher-auth' ? 'teacher-auth' : 'auth';
     const today = getTodayKey();
     if (today) state.scheduleDay = today;
     bindEvents();
@@ -3742,15 +4875,23 @@
     if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
 
     if (state.user) {
-      await loadAnnouncements();
-      // If logged in and on auth route, go to dashboard; otherwise respect hash (admin/profile/etc.)
-      const target = (initialRoute === 'auth' || initialRoute === 'dashboard') ? 'dashboard' : initialRoute;
+      if (!state.presentation) await loadAnnouncements();
+      // If logged in and on an auth route, open the right home page.
+      let target = initialRoute;
+      if (initialRoute === 'auth' || initialRoute === 'dashboard' || initialRoute === 'teacher-auth') {
+        target = initialRoute === 'teacher-auth' && isTeacherRole(state.user) ? 'teacher' : 'dashboard';
+      }
       state.route = target;
       if (state.route === 'admin' && state.user.role !== 'admin') state.route = 'dashboard';
+      if ((state.route === 'teacher' || state.route.startsWith('teacher-')) && !isTeacherRole(state.user)) state.route = 'dashboard';
       if (state.route === 'leaderboard') loadLeaderboard();
+      if (state.route === 'teacher-stats') loadTeacherStats();
+      if (state.route === 'teacher-leaderboard') loadTeacherBoard();
+      if (state.route === 'teacher-notes') loadTeacherNotes();
+      if (state.route === 'teacher-training') loadTeacherSets();
       if (state.route === 'admin' && state.user.role === 'admin') loadAdminUsers();
     } else {
-      state.route = 'auth';
+      state.route = initialRoute === 'teacher-auth' ? 'teacher-auth' : 'auth';
     }
 
     render();

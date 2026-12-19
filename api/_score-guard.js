@@ -1,4 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { SUSPICIOUS_THRESHOLDS } from './_teacher-data.js';
+
+// Single source of truth for impossible values; also exposed for tests.
+export { SUSPICIOUS_THRESHOLDS };
 
 // Score receipt lifetime. Long enough for a slow client, short enough to stop
 // a captured receipt being reused much later.
@@ -139,10 +143,11 @@ export function isValidScore(value, config) {
 }
 
 export function isSuspicious(game, value) {
-  if (game === 'reaction') return value < 120; // unrealistically fast
-  if (game === 'memory') return value > 10;
-  if (game === 'target') return value > 220;
-  return false;
+  const rule = SUSPICIOUS_THRESHOLDS[game];
+  if (!rule) return false;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return false;
+  return rule.direction === 'below' ? number < rule.limit : number > rule.limit;
 }
 
 /**

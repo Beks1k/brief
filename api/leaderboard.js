@@ -25,9 +25,17 @@ export default async function handler(req, res) {
       { key: 'pattern_finder', ascending: false },
     ];
 
+    const { data: teacherProfiles, error: teacherError } = await admin
+      .from('profiles')
+      .select('id')
+      .eq('role', 'teacher')
+      .limit(1000);
+    if (teacherError) return json(res, 500, { error: 'Не удалось загрузить профили.' });
+    const teacherIds = new Set((teacherProfiles || []).map(profile => String(profile.id)));
+
     const results = await Promise.all(GAMES.map(config => admin
       .from('scores')
-      .select('name, class_key, best_value, updated_at')
+      .select('user_id, name, class_key, best_value, updated_at')
       .eq('game', config.key)
       .order('best_value', { ascending: config.ascending })
       .order('updated_at', { ascending: true })
@@ -37,7 +45,10 @@ export default async function handler(req, res) {
     if (err) return json(res, 500, { error: err.error.message });
 
     const payload = { ok: true };
-    results.forEach((result, index) => { payload[GAMES[index].key] = result.data || []; });
+    results.forEach((result, index) => {
+      payload[GAMES[index].key] = (result.data || [])
+        .filter(row => !teacherIds.has(String(row.user_id)));
+    });
     return json(res, 200, payload);
   } catch (e) {
     return json(res, 500, { error: e.message || 'Server error' });

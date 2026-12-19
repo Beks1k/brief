@@ -41,7 +41,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   name text not null,
   class_key text not null,
-  role text not null default 'user' check (role in ('user','admin')),
+  role text not null default 'user' check (role in ('user','admin','teacher')),
   status text not null default 'active' check (status in ('active','banned','review')),
   review_reason text,
   created_at timestamptz not null default now()
@@ -72,6 +72,48 @@ create table if not exists public.score_tokens (
 
 create index if not exists score_tokens_user_created_idx on public.score_tokens (user_id, created_at);
 
+-- История всех принятых попыток (включая те, что не улучшили рекорд).
+create table if not exists public.game_history (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  game text not null check (game in ('reaction', 'memory', 'target', 'number_logic', 'math_rush', 'word_scramble', 'pattern_finder')),
+  value integer not null,
+  played_at timestamptz not null default now()
+);
+
+create index if not exists game_history_user_played_idx on public.game_history (user_id, played_at);
+
+-- Приватные заметки учителя. Доступ по user_id проверяется и в API, и в RLS.
+create table if not exists public.teacher_notes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null default 'Без названия',
+  body text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists teacher_notes_user_updated_idx on public.teacher_notes (user_id, updated_at);
+
+-- Приватные словари и вопросы учителя.
+create table if not exists public.teacher_sets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null default 'Без названия',
+  description text not null default '',
+  kind text not null default 'vocabulary' check (kind in ('vocabulary', 'quiz')),
+  items jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists teacher_sets_user_updated_idx on public.teacher_sets (user_id, updated_at);
+
+-- Если таблица profiles уже была создана с ролью user/admin, обновите ограничение:
+-- alter table public.profiles drop constraint if exists profiles_role_check;
+-- alter table public.profiles add constraint profiles_role_check
+--   check (role in ('user', 'admin', 'teacher'));
+
 -- Если таблица scores уже была создана для трёх старых игр, обновите ограничение:
 -- alter table public.scores drop constraint if exists scores_game_check;
 -- alter table public.scores add constraint scores_game_check
@@ -93,11 +135,42 @@ create table if not exists public.app_settings (
 alter table public.profiles enable row level security;
 alter table public.scores enable row level security;
 alter table public.score_tokens enable row level security;
+alter table public.game_history enable row level security;
+alter table public.teacher_notes enable row level security;
+alter table public.teacher_sets enable row level security;
 alter table public.announcements enable row level security;
 alter table public.app_settings enable row level security;
+
+-- Заметки и наборы доступны только владельцу. API использует service_role и
+-- дополнительно фильтрует каждую строку по user_id; политики защищают прямой доступ.
+drop policy if exists teacher_notes_owner_select on public.teacher_notes;
+create policy teacher_notes_owner_select on public.teacher_notes
+  for select to authenticated using (auth.uid() = user_id);
+drop policy if exists teacher_notes_owner_insert on public.teacher_notes;
+create policy teacher_notes_owner_insert on public.teacher_notes
+  for insert to authenticated with check (auth.uid() = user_id);
+drop policy if exists teacher_notes_owner_update on public.teacher_notes;
+create policy teacher_notes_owner_update on public.teacher_notes
+  for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists teacher_notes_owner_delete on public.teacher_notes;
+create policy teacher_notes_owner_delete on public.teacher_notes
+  for delete to authenticated using (auth.uid() = user_id);
+
+drop policy if exists teacher_sets_owner_select on public.teacher_sets;
+create policy teacher_sets_owner_select on public.teacher_sets
+  for select to authenticated using (auth.uid() = user_id);
+drop policy if exists teacher_sets_owner_insert on public.teacher_sets;
+create policy teacher_sets_owner_insert on public.teacher_sets
+  for insert to authenticated with check (auth.uid() = user_id);
+drop policy if exists teacher_sets_owner_update on public.teacher_sets;
+create policy teacher_sets_owner_update on public.teacher_sets
+  for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists teacher_sets_owner_delete on public.teacher_sets;
+create policy teacher_sets_owner_delete on public.teacher_sets
+  for delete to authenticated using (auth.uid() = user_id);
 ```
 
-> Политики RLS для публичного доступа не нужны, потому что чтение/запись идут через серверные функции `/api/*` с `SUPABASE_SERVICE_ROLE_KEY`.
+> Публичных политик для оценок, квитанций, истории, объявлений и настроек нет: чтение/запись идут через серверные функции `/api/*` с `SUPABASE_SERVICE_ROLE_KEY`. Для заметок и наборов политики владельца добавлены дополнительно; сервер всё равно фильтрует каждый запрос по `user_id`.
 
 ### 3) Настройки Auth в Supabase
 
@@ -129,9 +202,32 @@ alter table public.app_settings enable row level security;
 
 После деплоя:
 - фронтенд будет доступен по URL проекта;
-- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`.
+- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`, `/api/teacher-notes`, `/api/teacher-sets`, `/api/teacher-leaderboard`, `/api/teacher-stats`.
 
-### 6) Защита результатов
+### 6) Портал учителя
+
+- Отдельный вход/регистрация: `#/teacher-auth`. Обычная регистрация остаётся на `#/auth`.
+- Регистрация учителя создаёт профиль с `role='teacher'` и `status='review'`; вход закрыт до подтверждения.
+- Администратор открывает `#/admin` и нажимает «Подтвердить учителя» у соответствующей заявки. После этого `status` становится `active`.
+- Кабинет учителя: `#/teacher`. Доступны личная статистика, отдельный рейтинг, приватные тренировки, заметки, шесть инструментов и режим показа.
+- Ученики не попадают в рейтинг учителей: endpoint явно выбирает только активные профили с `role='teacher'` и фильтрует результаты по их `user_id`. Учителя, наоборот, исключены из обычной таблицы лидеров.
+- Режим показа открывается как `#/present/<игра>`: скрывает навигацию и объявления, увеличивает элементы, показывает номер участника и кнопки «Следующий участник», «Заново», «Выйти». Результаты в нём не сохраняются в личный профиль.
+
+### 7) Пороги результатов
+
+| Игра | Диапазон | Порог |
+| --- | --- | --- |
+| Скорость реакции | 120–5000 мс | быстрее 120 мс невозможно |
+| Последовательность | уровни 1–12 | уровень выше 10 невозможен |
+| Точный выбор | 1–400 очков | счёт выше 220 невозможен |
+| Числовая логика | 0–150 очков | — |
+| Математический спринт | 0–2000 очков | — |
+| Собери слово | 0–150 очков | — |
+| Найди закономерность | 0–150 очков | — |
+
+Клиент не отправляет значения вне диапазона/порога. `/api/scores` проверяет подписанную квитанцию и `isSuspicious()` на стороне сервера; при подозрительном значении аккаунт молча блокируется. Старые подозрительные строки, если они уже есть в базе, не попадают в статистику и рейтинг учителей.
+
+### 8) Защита результатов
 
 Клиент сначала вызывает `POST /api/score-token` с `{ game, value }` и получает короткоживущую (5 минут) подписанную квитанцию. Квитанция содержит случайный `nonce`, который сервер записывает в `public.score_tokens` вместе с игрой и значением. Затем `POST /api/scores` отправляет `{ game, value, token }`. Сервер:
 

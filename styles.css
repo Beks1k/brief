@@ -2082,3 +2082,154 @@ body.is-auth .app { min-height: 100vh; }
   font-size: 16px; color: var(--ink); line-height: 1.6; white-space: pre-wrap;
   background: #FBF3F2; border: 1px solid #ECD7D4; border-radius: 6px; padding: 14px 16px;
 }
+
+/* ============ Teacher area ============ */
+.status-pill.is-teacher { color: #315D55; background: #EDF6F3; border-color: #C8E2DA; }
+.nav-teacher-only { display: none !important; }
+body.is-teacher .nav-teacher-only { display: flex !important; }
+
+.threshold-note {
+  margin: 0 0 20px; padding: 12px 16px; border: 1px solid var(--accent-line);
+  border-left: 4px solid var(--accent); border-radius: var(--radius);
+  background: var(--accent-pale); font-size: 13px; color: var(--ink-muted); line-height: 1.6;
+}
+.threshold-note strong { color: var(--ink); }
+
+.teacher-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.teacher-card {
+  position: relative; display: block; padding: 20px; min-height: 168px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--ink); transition: border-color var(--transition), transform var(--transition);
+}
+.teacher-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.teacher-card-icon { display: block; font-size: 26px; line-height: 1; margin-bottom: 14px; }
+.teacher-card-title { font-size: 17px; font-weight: 600; margin: 0 0 8px; }
+.teacher-card-desc { font-size: 13px; color: var(--ink-muted); line-height: 1.6; margin: 0; padding-right: 18px; }
+.teacher-card-arrow { position: absolute; right: 20px; top: 20px; color: var(--accent); font-size: 20px; }
+
+.teacher-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.teacher-summary > div {
+  padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.teacher-summary span { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); }
+.teacher-summary strong { font-size: 22px; font-weight: 600; color: var(--ink); }
+.teacher-score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.teacher-score-item { padding: 14px; border: 1px solid var(--line-light); border-radius: var(--radius); background: var(--surface-alt); }
+.teacher-score-item span { display: block; font-size: 13px; color: var(--ink-muted); }
+.teacher-score-item strong { display: block; margin-top: 6px; font-size: 18px; color: var(--ink); }
+.teacher-score-item small { display: block; margin-top: 4px; color: var(--ink-soft); }
+
+.achievement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.achievement { display: flex; gap: 12px; padding: 14px; border: 1px solid var(--line-light); border-radius: var(--radius); background: var(--surface-alt); opacity: .6; }
+.achievement.is-unlocked { opacity: 1; border-color: var(--accent-line); background: var(--accent-pale); }
+.achievement-badge { font-size: 22px; color: var(--accent); line-height: 1; }
+.achievement strong { font-size: 14px; }
+.achievement p { margin: 4px 0 0; font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
+
+.teacher-progress-chart { display: flex; align-items: flex-end; gap: 6px; min-height: 130px; }
+.teacher-progress-day { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
+.teacher-progress-day span { display: block; width: 100%; max-width: 28px; background: var(--accent); border-radius: 3px 3px 0 0; }
+.teacher-progress-day small { font-size: 10px; color: var(--ink-soft); white-space: nowrap; }
+
+.teacher-avatar {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-pale); border: 1px solid var(--accent-line);
+  color: var(--accent); font-size: 13px; font-weight: 700;
+}
+.teacher-avatar.is-small { width: 30px; height: 30px; font-size: 11px; }
+
+.notes-layout, .teacher-training-layout { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.teacher-note-items { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.teacher-note-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
+  padding: 10px 12px; border: 1px solid var(--line-light); border-radius: var(--radius);
+  background: var(--surface-alt); text-align: left;
+}
+.teacher-note-item:hover, .teacher-note-item.is-active { border-color: var(--accent); background: var(--accent-pale); }
+.teacher-note-item strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.teacher-note-item small { font-size: 11px; color: var(--ink-soft); }
+
+.teacher-set-list { display: flex; flex-direction: column; gap: 10px; }
+.teacher-set-item {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  border: 1px solid var(--line-light); border-radius: var(--radius); background: var(--surface-alt);
+}
+.teacher-set-item strong { font-size: 14px; }
+.teacher-set-item small, .teacher-set-item p { display: block; font-size: 12px; color: var(--ink-muted); margin: 3px 0 0; }
+.teacher-set-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.teacher-practice { max-width: 720px; }
+.practice-counter { font-size: 12px; color: var(--ink-muted); text-transform: uppercase; letter-spacing: .04em; }
+.practice-question { font-size: 22px; font-weight: 600; color: var(--ink); margin: 16px 0; }
+.practice-options { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.practice-options .is-correct { border-color: #3F8B62; background: #EDF6F1; color: #2E6B4F; }
+.practice-answer { padding: 12px 14px; background: var(--accent-pale); border: 1px solid var(--accent-line); border-radius: var(--radius); color: var(--ink); }
+
+.teacher-tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.tool-inline { display: flex; align-items: center; gap: 10px; }
+.tool-inline .field-label { margin: 0; white-space: nowrap; }
+.tool-result {
+  min-height: 42px; display: flex; align-items: center; justify-content: center;
+  padding: 10px 14px; background: var(--accent-pale); border: 1px solid var(--accent-line);
+  border-radius: var(--radius); font-size: 21px; font-weight: 600; color: var(--ink);
+  font-variant-numeric: tabular-nums; word-break: break-word;
+}
+.teacher-wheel { display: flex; justify-content: center; margin: 18px 0; }
+.teacher-wheel-disc {
+  position: relative; width: 190px; height: 190px; border-radius: 50%;
+  border: 6px solid var(--surface); box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(20,30,28,.12);
+}
+.teacher-wheel-pointer {
+  position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
+  width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent;
+  border-top: 18px solid var(--ink);
+}
+
+.presentation-controls {
+  position: fixed; z-index: 900; top: 12px; right: 12px; left: 12px;
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: 0 8px 24px rgba(20,30,28,.12);
+}
+.presentation-participant { font-size: 14px; color: var(--ink-muted); margin-right: 8px; }
+.presentation-participant strong { color: var(--accent); font-size: 17px; }
+body.is-presentation .sidebar,
+body.is-presentation .mobile-header,
+body.is-presentation .mobile-nav,
+body.is-presentation .page-footer,
+body.is-presentation .game-back,
+body.is-presentation #announcements-slot { display: none !important; }
+body.is-presentation .main { max-width: none; padding: 86px 24px 24px; }
+body.is-presentation .game-panel { max-width: none; }
+body.is-presentation .game-panel-header { padding-top: 12px; }
+body.is-presentation .game-panel-title { font-size: 34px; }
+body.is-presentation .game-panel-desc,
+body.is-presentation .reaction-sub,
+body.is-presentation .game-actions .btn { font-size: 18px; }
+body.is-presentation .reaction-area { min-height: 48vh; }
+body.is-presentation .reaction-main,
+body.is-presentation .reaction-time { font-size: 52px; }
+body.is-presentation .reaction-stat-value { font-size: 24px; }
+body.is-presentation .number-term,
+body.is-presentation .pf-cell { width: 88px; height: 88px; font-size: 30px; }
+body.is-presentation .pattern-grid { grid-template-columns: repeat(3, 88px); }
+body.is-presentation .quiz-option { min-height: 88px; font-size: 28px; }
+body.is-presentation .math-question { font-size: 56px; }
+body.is-presentation .math-input,
+body.is-presentation .word-input { font-size: 26px; max-width: 520px; height: 64px; }
+
+@media (max-width: 760px) {
+  .notes-layout, .teacher-training-layout { grid-template-columns: 1fr; }
+  .teacher-tools-grid { grid-template-columns: 1fr; }
+  .presentation-controls { gap: 6px; }
+  .presentation-controls .btn { font-size: 12px; padding: 6px 9px; }
+  body.is-presentation .main { padding: 116px 12px 16px; }
+  body.is-presentation .game-panel-title { font-size: 26px; }
+  body.is-presentation .reaction-main,
+  body.is-presentation .reaction-time { font-size: 38px; }
+  body.is-presentation .number-term,
+  body.is-presentation .pf-cell { width: 64px; height: 64px; font-size: 22px; }
+  body.is-presentation .pattern-grid { grid-template-columns: repeat(3, 64px); }
+  body.is-presentation .quiz-option { min-height: 64px; font-size: 20px; }
+}
