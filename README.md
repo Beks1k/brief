@@ -202,7 +202,7 @@ create policy teacher_sets_owner_delete on public.teacher_sets
 
 После деплоя:
 - фронтенд будет доступен по URL проекта;
-- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`, `/api/teacher-notes`, `/api/teacher-sets`, `/api/teacher-leaderboard`, `/api/teacher-stats`.
+- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`, `/api/teacher`. Все учительские операции идут через последнюю функцию с параметром `?resource=stats|leaderboard|notes|sets`; роль проверяется сервером по авторизованному `user_id`. Это укладывается в лимит Hobby (10 функций вместо 13).
 
 ### 6) Портал учителя
 
@@ -210,6 +210,7 @@ create policy teacher_sets_owner_delete on public.teacher_sets
 - Регистрация учителя создаёт профиль с `role='teacher'` и `status='review'`; вход закрыт до подтверждения.
 - Администратор открывает `#/admin` и нажимает «Подтвердить учителя» у соответствующей заявки. После этого `status` становится `active`.
 - Кабинет учителя: `#/teacher`. Доступны личная статистика, отдельный рейтинг, приватные тренировки, заметки, шесть инструментов и режим показа.
+- Все данные учителя обслуживает одна функция `/api/teacher`: `?resource=stats`, `?resource=leaderboard`, `?resource=notes`, `?resource=sets`. Для заметок и наборов используются обычные `GET/POST/PATCH/DELETE` (либо `POST` с `action=get|update|delete` для старых клиентов). Каждый запрос проходит `requireTeacher()` — проверка `role` и `status` по профилю из авторизованного `user_id`.
 - Ученики не попадают в рейтинг учителей: endpoint явно выбирает только активные профили с `role='teacher'` и фильтрует результаты по их `user_id`. Учителя, наоборот, исключены из обычной таблицы лидеров.
 - Режим показа открывается как `#/present/<игра>`: скрывает навигацию и объявления, увеличивает элементы, показывает номер участника и кнопки «Следующий участник», «Заново», «Выйти». Результаты в нём не сохраняются в личный профиль.
 

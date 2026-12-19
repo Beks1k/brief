@@ -1,8 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { SUSPICIOUS_THRESHOLDS } from './_teacher-data.js';
 
 // Single source of truth for impossible values; also exposed for tests.
-export { SUSPICIOUS_THRESHOLDS };
+export const SUSPICIOUS_THRESHOLDS = {
+  reaction: { limit: 120, direction: 'below', label: 'быстрее 120 мс' },
+  memory: { limit: 10, direction: 'above', label: 'уровень выше 10' },
+  target: { limit: 220, direction: 'above', label: 'счёт выше 220' },
+};
 
 // Score receipt lifetime. Long enough for a slow client, short enough to stop
 // a captured receipt being reused much later.

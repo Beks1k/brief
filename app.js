@@ -2742,7 +2742,7 @@
     state.teacher.statsLoading = true;
     state.teacher.statsError = null;
     if (state.route === 'teacher-stats') render();
-    apiFetch('/api/teacher-stats', { method: 'GET' }).then(data => {
+    apiFetch('/api/teacher?resource=stats', { method: 'GET' }).then(data => {
       state.teacher.stats = data;
       state.teacher.statsLoading = false;
       if (state.route === 'teacher-stats') render();
@@ -2842,7 +2842,7 @@
     state.teacher.boardLoading = true;
     state.teacher.boardError = null;
     if (state.route === 'teacher-leaderboard') render();
-    apiFetch('/api/teacher-leaderboard', { method: 'GET' }).then(data => {
+    apiFetch('/api/teacher?resource=leaderboard', { method: 'GET' }).then(data => {
       state.teacher.board = data;
       state.teacher.boardLoading = false;
       if (state.route === 'teacher-leaderboard') render();
@@ -2923,7 +2923,7 @@
     state.teacher.notesLoading = true;
     state.teacher.notesError = null;
     if (state.route === 'teacher-notes') render();
-    apiFetch('/api/teacher-notes', { method: 'GET' }).then(data => {
+    apiFetch('/api/teacher?resource=notes', { method: 'GET' }).then(data => {
       state.teacher.notes = data.notes || [];
       if (!state.teacher.notes.some(n => n.id === state.teacher.activeNoteId)) {
         state.teacher.activeNoteId = state.teacher.notes[0]?.id || null;
@@ -3110,7 +3110,7 @@
     state.teacher.setsLoading = true;
     state.teacher.setsError = null;
     if (state.route === 'teacher-training') render();
-    apiFetch('/api/teacher-sets', { method: 'GET' }).then(data => {
+    apiFetch('/api/teacher?resource=sets', { method: 'GET' }).then(data => {
       state.teacher.sets = data.sets || [];
       state.teacher.setsLoading = false;
       if (state.route === 'teacher-training') render();
@@ -3299,7 +3299,7 @@
     const status = document.getElementById('noteSaveStatus');
     if (status) status.textContent = 'Сохранение…';
     try {
-      const data = await apiFetch('/api/teacher-notes', {
+      const data = await apiFetch('/api/teacher?resource=notes', {
         method: 'PATCH',
         body: JSON.stringify({ id: noteId, title, body })
       });
@@ -4413,7 +4413,7 @@
         (async () => {
           try {
             flushNoteSave();
-            const data = await apiFetch('/api/teacher-notes', {
+            const data = await apiFetch('/api/teacher?resource=notes', {
               method: 'POST', body: JSON.stringify({ title: 'Новая заметка', body: '' })
             });
             if (data.note) {
@@ -4450,7 +4450,7 @@
           try {
             clearTimeout(state.teacher.noteSaveTimer);
             state.teacher.noteSaveTimer = null;
-            await apiFetch('/api/teacher-notes', { method: 'DELETE', body: JSON.stringify({ id }) });
+            await apiFetch('/api/teacher?resource=notes', { method: 'DELETE', body: JSON.stringify({ id }) });
             state.teacher.notes = state.teacher.notes.filter(n => n.id !== id);
             state.teacher.activeNoteId = state.teacher.notes[0]?.id || null;
             render();
@@ -4484,7 +4484,7 @@
           if (!ok) return;
           const id = setDelete.getAttribute('data-teacher-set-delete');
           try {
-            await apiFetch('/api/teacher-sets', { method: 'DELETE', body: JSON.stringify({ id }) });
+            await apiFetch('/api/teacher?resource=sets', { method: 'DELETE', body: JSON.stringify({ id }) });
             state.teacher.sets = state.teacher.sets.filter(s => s.id !== id);
             if (state.teacher.editingSetId === id) state.teacher.editingSetId = null;
             if (state.teacher.practice && state.teacher.practice.setId === id) state.teacher.practice = null;
@@ -4724,7 +4724,7 @@
         }
         try {
           const editingId = t.editingSetId;
-          const data = await apiFetch('/api/teacher-sets', {
+          const data = await apiFetch('/api/teacher?resource=sets', {
             method: editingId ? 'PATCH' : 'POST',
             body: JSON.stringify(editingId ? { id: editingId, title, description, kind, items } : { title, description, kind, items })
           });
