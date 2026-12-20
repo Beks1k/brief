@@ -3484,11 +3484,17 @@
     if (path === 'auth') return 'auth';
     if (path === 'teacher-auth') return 'teacher-auth';
     if (path === 'teacher') return 'teacher';
-    if (path === 'teacher/stats') return 'teacher-stats';
-    if (path === 'teacher/leaderboard') return 'teacher-leaderboard';
-    if (path === 'teacher/training') return 'teacher-training';
-    if (path === 'teacher/notes') return 'teacher-notes';
-    if (path === 'teacher/tools') return 'teacher-tools';
+    if (path === 'teacher') return 'teacher';
+    if (path === 'teacher/stats' || path === 'teacher-stats')
+        return 'teacher-stats';
+    if (path === 'teacher/leaderboard' || path === 'teacher-leaderboard')
+        return 'teacher-leaderboard';
+    if (path === 'teacher/training' || path === 'teacher-training')
+        return 'teacher-training';
+    if (path === 'teacher/notes' || path === 'teacher-notes')
+        return 'teacher-notes';
+    if (path === 'teacher/tools' || path === 'teacher-tools')
+        return 'teacher-tools';
     if (path === 'admin') return 'admin';
     if (path === 'profile') return 'profile';
     return 'dashboard';
