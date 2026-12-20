@@ -46,6 +46,15 @@
     'word-scramble': 'game-word-scramble', 'pattern-finder': 'game-pattern-finder',
   };
 
+  function presentationGameLabel(gameKey) {
+    const route = PRESENTATION_GAMES[gameKey] || '';
+    const labelKey = route.replace(/^game-/, '').replace(/-/g, '_');
+    return GAME_LABELS[labelKey] || gameKey;
+  }
+  function currentPresentationGame() {
+    return Object.keys(PRESENTATION_GAMES).find(key => PRESENTATION_GAMES[key] === state.route) || 'reaction';
+  }
+
   function getSchedules() {
     return window.BRIEF_SCHEDULES || {};
   }
@@ -180,6 +189,16 @@
         wheelNames: 'Алия,Бек,Дана,Ерлан', wheelRotation: 0, wheelResult: null,
       },
     },
+    // Class chat and direct messages. Writes always go through POST /api/chat;
+    // Supabase Realtime only appends already-committed rows to these lists.
+    chat: {
+      classKey: null,
+      classMessages: [],
+      loading: false,
+      error: null,
+      live: 'off', // off | on
+      dm: { peers: [], peerId: null, messages: [], loading: false, error: null },
+    },
   };
 
   function loadClass() {
@@ -196,9 +215,16 @@
   function saveClass(v) {
     try { localStorage.setItem(STORAGE_KEY, v); } catch (e) { /* ignore */ }
   }
+  function isValidScheduleClass(classKey) {
+    const key = String(classKey || '');
+    const grade = getGradeFromClass(key);
+    const sched = getSchedules()[grade] || {};
+    return Boolean(key && Object.prototype.hasOwnProperty.call(sched, key));
+  }
   function getEffectiveClass() {
     if (state.user && isTeacherRole(state.user)) {
-      return state.scheduleClass || state.selectedClass || getDefaultClass();
+      const pick = state.scheduleClass || state.selectedClass || loadClass() || getDefaultClass();
+      return isValidScheduleClass(pick) ? pick : getDefaultClass();
     }
     if (state.user && state.user.class_key) return state.user.class_key;
     return state.selectedClass;
@@ -872,6 +898,10 @@
 
   function renderSchedule() {
     const classKey = getEffectiveClass();
+    if (isTeacherRole(state.user) && state.scheduleClass !== classKey) {
+      state.scheduleClass = classKey;
+      state.selectedClass = classKey;
+    }
     const classLabelText = classLabel(classKey);
     const dayKey = state.scheduleDay;
     const todayKey = getTodayKey();
@@ -2735,7 +2765,7 @@
       { route: 'teacher-training', icon: '📚', title: 'Личные тренировки', desc: 'Словари и вопросы с ответами. Приватные наборы для практики.' },
       { route: 'teacher-notes', icon: '📝', title: 'Заметки', desc: 'Планы уроков и идеи с автоматическим сохранением.' },
       { route: 'teacher-tools', icon: '🧰', title: 'Инструменты', desc: 'Генератор чисел, выбор имени, таймер, секундомер, колесо.' },
-      { route: 'present/reaction', icon: '▶️', title: 'Режим показа', desc: 'Полный экран, крупные элементы и несколько участников на одном устройстве.' },
+      { route: 'present', icon: '▶️', title: 'Режим показа', desc: 'Выберите игру, откройте её на весь экран и переключайтесь между участниками.' },
     ];
     return `
       <div class="page page-teacher">
@@ -3238,9 +3268,43 @@
     `;
   }
 
+  function renderPresentationChooser() {
+    if (!isTeacherRole(state.user)) return teacherAccessDenied();
+    const cards = Object.keys(PRESENTATION_GAMES).map(gameKey => `
+      <a class="teacher-card" href="#/present/${gameKey}">
+        <span class="teacher-card-icon" aria-hidden="true">▶️</span>
+        <h2 class="teacher-card-title">${escapeHtml(presentationGameLabel(gameKey))}</h2>
+        <p class="teacher-card-desc">Открыть игру в режиме показа: крупные элементы и несколько участников на одном устройстве.</p>
+        <span class="teacher-card-arrow" aria-hidden="true">→</span>
+      </a>
+    `).join('');
+    return `
+      <div class="page page-teacher">
+        ${renderPageHeader(
+          'Режим показа',
+          'Выбор игры',
+          'Выберите игру для показа на экране. Во время игры можно переключиться на другую игру без выхода.',
+          renderMetaDate()
+        )}
+        <div class="teacher-grid">${cards}</div>
+        <p><a class="btn btn-secondary btn-sm" href="#/teacher">К кабинету учителя</a></p>
+      </div>
+    `;
+  }
+
   function renderPresentationControls() {
+    const currentGame = currentPresentationGame();
+    const gameOptions = Object.keys(PRESENTATION_GAMES).map(gameKey => `
+      <option value="${gameKey}" ${gameKey === currentGame ? 'selected' : ''}>${escapeHtml(presentationGameLabel(gameKey))}</option>
+    `).join('');
     return `
       <div class="presentation-controls" aria-label="Управление режимом показа">
+        <label class="presentation-game-picker">
+          <span>Игра</span>
+          <select class="class-select" data-present-game aria-label="Игра в режиме показа">
+            ${gameOptions}
+          </select>
+        </label>
         <span class="presentation-participant">Участник <strong>${state.presentParticipant}</strong></span>
         <button type="button" class="btn btn-sm" data-present-action="fullscreen">Полный экран</button>
         <button type="button" class="btn btn-sm" data-present-action="next">Следующий участник</button>
@@ -3464,6 +3528,7 @@
     const hash = window.location.hash || '#/';
     const path = hash.replace(/^#\/?/, '').replace(/\/$/, '');
     state.presentation = false;
+    if (path === 'present') return 'teacher-present';
     if (path.startsWith('present/')) {
       const game = path.slice('present/'.length);
       if (PRESENTATION_GAMES[game]) {
@@ -3481,9 +3546,16 @@
     if (path === 'games/word-scramble') return 'game-word-scramble';
     if (path === 'games/pattern-finder') return 'game-pattern-finder';
     if (path === 'leaderboard') return 'leaderboard';
+    if (path === 'chat') return 'chat';
+    if (path === 'messages') return 'messages';
     if (path === 'auth') return 'auth';
     if (path === 'teacher-auth') return 'teacher-auth';
     if (path === 'teacher') return 'teacher';
+    if (path === 'teacher/stats') return 'teacher-stats';
+    if (path === 'teacher/leaderboard') return 'teacher-leaderboard';
+    if (path === 'teacher/training') return 'teacher-training';
+    if (path === 'teacher/notes') return 'teacher-notes';
+    if (path === 'teacher/tools') return 'teacher-tools';
     if (path === 'teacher') return 'teacher';
     if (path === 'teacher/stats' || path === 'teacher-stats')
         return 'teacher-stats';
@@ -3674,9 +3746,12 @@
       case 'game-word-scramble': html = renderWordScrambleGame(); break;
       case 'game-pattern-finder': html = renderQuizGame('pattern'); break;
       case 'leaderboard': html = renderLeaderboardPage(); break;
+      case 'chat': html = renderChatPage(); break;
+      case 'messages': html = renderDmPage(); break;
       case 'auth':
       case 'teacher-auth': html = renderAuthPage(); break;
       case 'teacher': html = renderTeacherHub(); break;
+      case 'teacher-present': html = renderPresentationChooser(); break;
       case 'teacher-stats': html = renderTeacherStatsPage(); break;
       case 'teacher-leaderboard': html = renderTeacherLeaderboardPage(); break;
       case 'teacher-training': html = renderTeacherTrainingPage(); break;
@@ -3730,6 +3805,8 @@
       }
       render({ scroll: true });
       if (newRoute === 'leaderboard') loadLeaderboard();
+      if (newRoute === 'chat') loadClassChat();
+      if (newRoute === 'messages') loadDmPeers();
       if (newRoute === 'teacher-stats') loadTeacherStats();
       if (newRoute === 'teacher-leaderboard') loadTeacherBoard();
       if (newRoute === 'teacher-notes') loadTeacherNotes();
@@ -3771,6 +3848,11 @@
     state.announcements = [];
     state.maintenance = { enabled: false, message: '' };
     state.blocked = null;
+    teardownRealtime();
+    state.chat.classKey = null;
+    state.chat.classMessages = [];
+    state.chat.error = null;
+    state.chat.dm = { peers: [], peerId: null, messages: [], loading: false, error: null };
     authState.mode = 'login';
     authState.loading = false;
     authState.error = null;
@@ -3801,6 +3883,7 @@
       );
       if (res.status === 401 || isBlockedError) {
         clearAuth();
+        teardownRealtime();
         state.user = null;
         state.authChecked = true;
         if (data && data.error === 'banned') {
@@ -3818,6 +3901,236 @@
       throw err;
     }
     return data;
+  }
+
+  // --------------------------------------------------
+  // Realtime transport (Supabase WebSocket)
+  // HTTP POST remains the only way to write. Realtime only delivers rows that
+  // the server already committed, and RLS filters those rows per user.
+  // --------------------------------------------------
+  const REALTIME_CDN = 'https://esm.sh/@supabase/supabase-js@2.49.1';
+  let realtimeClientPromise = null;
+  let realtimeModulePromise = null;
+  let realtimeChannels = {};
+  let realtimeToken = null;
+  let realtimeClassKey = null;
+  let realtimeDmKey = null;
+  let realtimeAppSubscribed = false;
+  let realtimeAdminSubscribed = false;
+  let announcementReloadTimer = null;
+  let adminReloadTimer = null;
+
+  function setRealtimeStatus(status) {
+    state.chat.live = status;
+    const el = document.getElementById('chatLiveStatus');
+    if (el) el.textContent = status === 'on' ? '● живой режим' : '○ обновление вручную';
+  }
+
+  function loadRealtimeModule() {
+    if (!realtimeModulePromise) {
+      realtimeModulePromise = import(REALTIME_CDN).catch((e) => {
+        realtimeModulePromise = null;
+        throw e;
+      });
+    }
+    return realtimeModulePromise;
+  }
+
+  function scheduleAnnouncementReload() {
+    if (announcementReloadTimer) clearTimeout(announcementReloadTimer);
+    announcementReloadTimer = setTimeout(() => {
+      announcementReloadTimer = null;
+      loadAnnouncements();
+    }, 300);
+  }
+
+  function scheduleAdminReload() {
+    if (adminReloadTimer) clearTimeout(adminReloadTimer);
+    adminReloadTimer = setTimeout(() => {
+      adminReloadTimer = null;
+      if (state.route === 'admin' && state.user && state.user.role === 'admin') loadAdminUsers();
+    }, 400);
+  }
+
+  function applyLiveBlock(kind, reason) {
+    if (!state.user || state.user.role === 'admin') return;
+    state.blocked = { kind, reason: reason || '' };
+    if (kind === 'ban') {
+      // A banned session must not keep its realtime connection or token.
+      clearAuth();
+      state.user = null;
+      teardownRealtime();
+    }
+    updateAuthFooter();
+    if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
+    render({ scroll: true });
+  }
+
+  function clearLiveBlock(kind) {
+    if (!state.blocked || state.blocked.kind !== kind) return;
+    state.blocked = null;
+    render({ scroll: true });
+  }
+
+  async function syncRealtimeToken(token) {
+    if (!realtimeClientPromise || token === realtimeToken) return;
+    const client = await realtimeClientPromise;
+    if (client && client.realtime && typeof client.realtime.setAuth === 'function') {
+      client.realtime.setAuth(token);
+      realtimeToken = token;
+    }
+  }
+
+  function subscribeAppEvents(client) {
+    if (realtimeAppSubscribed || !state.user) return;
+    realtimeAppSubscribed = true;
+    const myId = state.user.id;
+    const channel = client.channel('brief-app-events');
+
+    channel.on('postgres_changes', {
+      event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${myId}`
+    }, (payload) => {
+      const next = payload.new || {};
+      if (!state.user || next.id !== state.user.id) return;
+      state.user.status = next.status || state.user.status;
+      if (next.status === 'banned') {
+        applyLiveBlock('ban', next.review_reason || 'Причина не указана. Обратитесь к администратору.');
+      } else if (next.status === 'active') {
+        clearLiveBlock('ban');
+      }
+    });
+
+    channel.on('postgres_changes', {
+      event: '*', schema: 'public', table: 'app_settings', filter: 'key=eq.maintenance'
+    }, (payload) => {
+      const value = (payload.new && payload.new.value) || {};
+      const enabled = Boolean(value.enabled);
+      const message = typeof value.message === 'string' ? value.message : '';
+      state.maintenance = { enabled, message };
+      if (!state.user || state.user.role === 'admin') {
+        const checkbox = document.getElementById('maintenanceEnabled');
+        if (checkbox) checkbox.checked = enabled;
+        const input = document.getElementById('maintenanceMessage');
+        if (input) input.value = message;
+        return;
+      }
+      if (enabled) applyLiveBlock('maintenance', message);
+      else clearLiveBlock('maintenance');
+    });
+
+    channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'announcements' }, scheduleAnnouncementReload);
+    channel.on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'announcements' }, scheduleAnnouncementReload);
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') setRealtimeStatus('on');
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') setRealtimeStatus('off');
+    });
+
+    if (state.user.role === 'admin' && !realtimeAdminSubscribed) {
+      realtimeAdminSubscribed = true;
+      client.channel('brief-admin-users')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleAdminReload)
+        .subscribe();
+    }
+  }
+
+  function appendLiveMessage(kind, row) {
+    if (!row || !row.id) return;
+    const list = kind === 'class' ? state.chat.classMessages : state.chat.dm.messages;
+    if (list.some(m => String(m.id) === String(row.id))) return;
+    list.push({
+      id: row.id,
+      body: row.body || '',
+      created_at: row.created_at || '',
+      sender_id: row.sender_id || '',
+      sender_name: row.sender_name || '',
+    });
+    if (list.length > 60) list.shift();
+    updateChatMessagesInPlace();
+  }
+
+  async function syncRealtimeChannels(client) {
+    if (!client || !state.user) return;
+    const classKey = state.chat.classKey || getEffectiveClass();
+    if (classKey && classKey !== realtimeClassKey) {
+      if (realtimeChannels.class && client.removeChannel) client.removeChannel(realtimeChannels.class);
+      realtimeClassKey = classKey;
+      realtimeChannels.class = client.channel(`brief-class-${classKey}`)
+        .on('postgres_changes', {
+          event: 'INSERT', schema: 'public', table: 'class_messages', filter: `class_key=eq.${classKey}`
+        }, (payload) => appendLiveMessage('class', payload.new))
+        .subscribe();
+    }
+
+    const peerId = state.chat.dm.peerId;
+    const dmKey = peerId || 'none';
+    if (dmKey !== realtimeDmKey) {
+      if (realtimeChannels.dm && client.removeChannel) client.removeChannel(realtimeChannels.dm);
+      realtimeDmKey = dmKey;
+      if (peerId) {
+        const pair = [state.user.id, peerId].sort().join('-');
+        realtimeChannels.dm = client.channel(`brief-dm-${pair}`)
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages' }, (payload) => {
+            const row = payload.new || {};
+            const me = state.user && state.user.id;
+            if (!me) return;
+            const mine = (row.sender_id === me && row.recipient_id === peerId) ||
+              (row.sender_id === peerId && row.recipient_id === me);
+            if (mine) appendLiveMessage('dm', row);
+          })
+          .subscribe();
+      }
+    }
+  }
+
+  async function ensureRealtime() {
+    const auth = getAuth();
+    if (!auth.token || !state.user || state.blocked) return null;
+    if (realtimeClientPromise) {
+      await syncRealtimeToken(auth.token);
+      await syncRealtimeChannels(await realtimeClientPromise);
+      return realtimeClientPromise;
+    }
+    realtimeClientPromise = (async () => {
+      try {
+        const config = await apiFetch('/api/chat?resource=config', { method: 'GET' });
+        const mod = await loadRealtimeModule();
+        const client = mod.createClient(config.url, config.anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          realtime: { params: { eventsPerSecond: 8 } },
+        });
+        client.realtime.setAuth(auth.token);
+        realtimeToken = auth.token;
+        subscribeAppEvents(client);
+        await syncRealtimeChannels(client);
+        return client;
+      } catch (e) {
+        realtimeClientPromise = null;
+        realtimeToken = null;
+        setRealtimeStatus('off');
+        return null;
+      }
+    })();
+    return realtimeClientPromise;
+  }
+
+  function teardownRealtime() {
+    const clientPromise = realtimeClientPromise;
+    realtimeClientPromise = null;
+    realtimeToken = null;
+    realtimeClassKey = null;
+    realtimeDmKey = null;
+    realtimeAppSubscribed = false;
+    realtimeAdminSubscribed = false;
+    realtimeChannels = {};
+    if (clientPromise) {
+      clientPromise.then(client => {
+        if (!client) return;
+        Object.values(client.getChannels ? client.getChannels() : []).forEach(ch => client.removeChannel(ch));
+      }).catch(() => {});
+    }
+    if (announcementReloadTimer) { clearTimeout(announcementReloadTimer); announcementReloadTimer = null; }
+    if (adminReloadTimer) { clearTimeout(adminReloadTimer); adminReloadTimer = null; }
+    setRealtimeStatus('off');
   }
 
   async function syncSession() {
@@ -3838,10 +4151,12 @@
       } else if (state.user && isTeacherRole(state.user)) {
         // Teachers can browse any class schedule; keep their last selected class.
         const saved = loadClass();
-        state.selectedClass = saved || getDefaultClass();
+        state.scheduleClass = (saved && getSchedules()[getGradeFromClass(saved)] && getSchedules()[getGradeFromClass(saved)][saved]) ? saved : getDefaultClass();
+        state.selectedClass = state.scheduleClass;
       }
       saveAuth(auth.token, data.user);
       state.authChecked = true;
+      ensureRealtime();
       return data.user;
     } catch (e) {
       if (e && e.status === 403 && e.data && e.data.maintenance) {
@@ -3867,6 +4182,198 @@
     } catch (e) {
       // ignore; announcements are non-critical
     }
+  }
+
+  // --------------------------------------------------
+  // Class chat and direct messages
+  // --------------------------------------------------
+  function formatChatTime(iso) {
+    try {
+      return new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function renderChatMessages(list, myId) {
+    if (!list || list.length === 0) return `<p class="chat-empty">Сообщений пока нет. Начните разговор.</p>`;
+    return list.map(m => `
+      <article class="chat-message ${m.sender_id === myId ? 'is-mine' : ''}">
+        <div class="chat-message-meta">
+          <strong>${escapeHtml(m.sender_name || 'Участник')}</strong>
+          <time>${escapeHtml(formatChatTime(m.created_at))}</time>
+        </div>
+        <p class="chat-message-body">${escapeHtml(m.body)}</p>
+      </article>
+    `).join('');
+  }
+
+  function updateChatMessagesInPlace() {
+    const isDm = state.route === 'messages';
+    const node = document.getElementById(isDm ? 'dmMessages' : 'chatMessages');
+    if (!node) return;
+    const list = isDm ? state.chat.dm.messages : state.chat.classMessages;
+    const loading = isDm ? state.chat.dm.loading : state.chat.loading;
+    node.innerHTML = (!list.length && loading)
+      ? `<p class="chat-empty">Загружаем сообщения…</p>`
+      : renderChatMessages(list, state.user && state.user.id);
+    node.scrollTop = node.scrollHeight;
+    const errorNode = document.getElementById(isDm ? 'dmError' : 'chatError');
+    if (errorNode) errorNode.textContent = (isDm ? state.chat.dm.error : state.chat.error) || '';
+  }
+
+  function renderChatPage() {
+    if (!state.user) return '';
+    const c = state.chat;
+    const classKey = c.classKey || getEffectiveClass();
+    const canPickClass = isTeacherRole(state.user);
+    const options = getAvailableGrades().map(grade => getClassesForGrade(grade).map(key => `
+      <option value="${escapeHtml(key)}" ${key === classKey ? 'selected' : ''}>${escapeHtml(classLabel(key))}</option>
+    `).join('')).join('');
+    return `
+      <div class="page page-chat">
+        ${renderPageHeader(
+          'Общение',
+          'Чат класса',
+          'Сообщения видны участникам вашего класса. Отправка идёт через сервер, новые сообщения приходят без обновления страницы.',
+          renderMetaDate()
+        )}
+        <div class="chat-layout">
+          <section class="panel chat-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">${escapeHtml(classLabel(classKey))}</h2>
+                <p class="panel-subtitle"><span id="chatLiveStatus">${c.live === 'on' ? '● живой режим' : '○ обновление вручную'}</span></p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-ghost btn-sm" id="refreshChatBtn">Обновить</button>
+                <a class="btn btn-secondary btn-sm" href="#/messages">Личные сообщения</a>
+              </div>
+            </div>
+            <div class="panel-body">
+              ${canPickClass ? `
+                <label class="field-label" for="chatClass">Класс</label>
+                <select class="class-select" id="chatClass" aria-label="Класс для чата">${options}</select>
+              ` : `<p class="field-hint">Ваш класс закреплён в аккаунте.</p>`}
+              <div class="chat-message-list" id="chatMessages">${renderChatMessages(c.classMessages, state.user.id)}</div>
+              <p class="field-hint chat-error" id="chatError">${escapeHtml(c.error || '')}</p>
+              <form class="chat-form" id="chatForm">
+                <input class="field-input" id="chatInput" name="body" maxlength="1000" autocomplete="off" placeholder="Написать в чат класса…" required>
+                <button class="btn btn-primary btn-sm" type="submit">Отправить</button>
+              </form>
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDmPeerOptions() {
+    const d = state.chat.dm;
+    return `<option value="">Выберите собеседника</option>` + d.peers.map(p => `
+      <option value="${escapeHtml(p.id)}" ${p.id === d.peerId ? 'selected' : ''}>
+        ${escapeHtml(p.name || 'Участник')}${p.class_key ? ' · ' + escapeHtml(classLabel(p.class_key)) : ''}
+      </option>
+    `).join('');
+  }
+
+  function renderDmPage() {
+    if (!state.user) return '';
+    const d = state.chat.dm;
+    const peer = d.peers.find(p => p.id === d.peerId);
+    return `
+      <div class="page page-chat">
+        ${renderPageHeader(
+          'Общение',
+          'Личные сообщения',
+          'Переписка доступна только вам и собеседнику. Сообщения отправляются через сервер и приходят без обновления страницы.',
+          renderMetaDate()
+        )}
+        <div class="chat-layout">
+          <section class="panel chat-panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">${peer ? escapeHtml(peer.name || 'Собеседник') : 'Выберите собеседника'}</h2>
+                <p class="panel-subtitle"><span id="chatLiveStatus">${state.chat.live === 'on' ? '● живой режим' : '○ обновление вручную'}</span></p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-ghost btn-sm" id="refreshDmBtn">Обновить</button>
+                <a class="btn btn-secondary btn-sm" href="#/chat">Чат класса</a>
+              </div>
+            </div>
+            <div class="panel-body">
+              <label class="field-label" for="dmPeer">Собеседник</label>
+              <select class="class-select" id="dmPeer" aria-label="Собеседник">${renderDmPeerOptions()}</select>
+              <div class="chat-message-list" id="dmMessages">${renderChatMessages(d.messages, state.user.id)}</div>
+              <p class="field-hint chat-error" id="dmError">${escapeHtml(d.error || '')}</p>
+              <form class="chat-form" id="dmForm">
+                <input class="field-input" id="dmInput" name="body" maxlength="1000" autocomplete="off" placeholder="Написать сообщение…" required>
+                <button class="btn btn-primary btn-sm" type="submit" ${d.peerId ? '' : 'disabled'}>Отправить</button>
+              </form>
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
+  function updateDmPeersInPlace() {
+    const select = document.getElementById('dmPeer');
+    if (select) {
+      select.innerHTML = renderDmPeerOptions();
+      const submit = document.querySelector('#dmForm button[type="submit"]');
+      if (submit) submit.disabled = !state.chat.dm.peerId;
+    }
+    updateChatMessagesInPlace();
+  }
+
+  async function loadClassChat() {
+    if (!state.user) return;
+    const c = state.chat;
+    const classKey = c.classKey || getEffectiveClass();
+    c.classKey = classKey;
+    c.loading = true;
+    c.error = null;
+    updateChatMessagesInPlace();
+    try {
+      const data = await apiFetch(`/api/chat?resource=class&classKey=${encodeURIComponent(classKey)}`, { method: 'GET' });
+      c.classMessages = data.messages || [];
+      await ensureRealtime();
+    } catch (e) {
+      c.error = e.message || 'Не удалось загрузить сообщения.';
+    }
+    c.loading = false;
+    updateChatMessagesInPlace();
+  }
+
+  async function loadDmPeers() {
+    if (!state.user) return;
+    const d = state.chat.dm;
+    d.error = null;
+    try {
+      const data = await apiFetch('/api/chat?resource=peers', { method: 'GET' });
+      d.peers = data.peers || [];
+      await ensureRealtime();
+    } catch (e) {
+      d.error = e.message || 'Не удалось загрузить список пользователей.';
+    }
+    updateDmPeersInPlace();
+  }
+
+  async function loadDmMessages(peerId) {
+    if (!state.user || !peerId) return;
+    const d = state.chat.dm;
+    d.peerId = peerId;
+    d.loading = true;
+    d.error = null;
+    updateChatMessagesInPlace();
+    try {
+      const data = await apiFetch(`/api/chat?resource=dm&with=${encodeURIComponent(peerId)}`, { method: 'GET' });
+      d.messages = data.messages || [];
+      await ensureRealtime();
+    } catch (e) {
+      d.error = e.message || 'Не удалось загрузить переписку.';
+    }
+    d.loading = false;
+    updateChatMessagesInPlace();
   }
 
   function renderProfilePage() {
@@ -4468,6 +4975,17 @@
         return;
       }
 
+      if (target.closest('#refreshChatBtn')) {
+        loadClassChat();
+        return;
+      }
+
+      if (target.closest('#refreshDmBtn')) {
+        if (state.chat.dm.peerId) loadDmMessages(state.chat.dm.peerId);
+        else loadDmPeers();
+        return;
+      }
+
       const adminActionBtn = target.closest('[data-admin-action]');
       if (adminActionBtn) {
         const action = adminActionBtn.getAttribute('data-admin-action');
@@ -4779,6 +5297,7 @@
               updateAuthFooter();
               if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
               await loadAnnouncements();
+              ensureRealtime();
               const target = teacherPortal && isTeacherRole(state.user) ? '#/teacher' : '#/';
               window.location.hash = target;
               state.route = target === '#/teacher' ? 'teacher' : 'dashboard';
@@ -4798,13 +5317,15 @@
             state.maintenance = data.maintenance || { enabled: false, message: '' };
             if (state.user.class_key && state.user.role !== 'teacher') { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
             if (isTeacherRole(state.user)) {
-              state.scheduleClass = state.scheduleClass || loadClass() || getDefaultClass();
+              const saved = state.scheduleClass || loadClass();
+              state.scheduleClass = (saved && getSchedules()[getGradeFromClass(saved)] && getSchedules()[getGradeFromClass(saved)][saved]) ? saved : getDefaultClass();
               state.selectedClass = state.scheduleClass;
             }
             authState.loading = false;
             updateAuthFooter();
             if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
             await loadAnnouncements();
+            ensureRealtime();
             const target = teacherPortal && isTeacherRole(state.user) ? '#/teacher' : '#/';
             window.location.hash = target;
             state.route = target === '#/teacher' ? 'teacher' : 'dashboard';
@@ -4832,6 +5353,26 @@
           }
           authState.error = e.message || 'Не удалось выполнить запрос.';
           render();
+        }
+        return;
+      }
+
+      if (form.id === 'chatForm' || form.id === 'dmForm') {
+        event.preventDefault();
+        const isDm = form.id === 'dmForm';
+        const input = document.getElementById(isDm ? 'dmInput' : 'chatInput');
+        const body = String((input && input.value) || '').trim();
+        if (!body || (isDm && !state.chat.dm.peerId)) return;
+        try {
+          const payload = isDm
+            ? { action: 'dm', recipientId: state.chat.dm.peerId, body }
+            : { action: 'class', classKey: state.chat.classKey || getEffectiveClass(), body };
+          const data = await apiFetch('/api/chat', { method: 'POST', body: JSON.stringify(payload) });
+          if (input) input.value = '';
+          appendLiveMessage(isDm ? 'dm' : 'class', data.message);
+        } catch (e) {
+          const errorNode = document.getElementById(isDm ? 'dmError' : 'chatError');
+          if (errorNode) errorNode.textContent = e.message || 'Не удалось отправить сообщение.';
         }
         return;
       }
@@ -4927,13 +5468,46 @@
     document.addEventListener('change', (event) => {
       const el = event.target;
       if (!(el instanceof HTMLElement)) return;
+      if (el.id === 'chatClass') {
+        const next = String(el.value || getEffectiveClass());
+        if (!isValidScheduleClass(next)) return;
+        state.chat.classKey = next;
+        state.scheduleClass = next;
+        state.selectedClass = next;
+        saveClass(next);
+        loadClassChat();
+        return;
+      }
+      if (el.id === 'dmPeer') {
+        const peerId = String(el.value || '');
+        state.chat.dm.peerId = peerId || null;
+        state.chat.dm.messages = [];
+        state.chat.dm.loading = false;
+        state.chat.dm.error = null;
+        updateDmPeersInPlace();
+        if (peerId) loadDmMessages(peerId);
+        return;
+      }
+      if (el.matches('[data-present-game]')) {
+        const gameKey = String(el.value || 'reaction');
+        if (!PRESENTATION_GAMES[gameKey]) return;
+        resetPresentationSession();
+        window.location.hash = `#/present/${gameKey}`;
+        return;
+      }
       if (el.id === 'teacherScheduleClass') {
-        state.scheduleClass = String(el.value || getDefaultClass());
+        const next = String(el.value || getDefaultClass());
+        state.scheduleClass = isValidScheduleClass(next) ? next : getDefaultClass();
         state.selectedClass = state.scheduleClass;
         saveClass(state.scheduleClass);
         render();
         return;
       }
+    });
+
+    // Re-resubscribe after the tab returns from background (token/channel refresh).
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.user && !state.blocked) ensureRealtime();
     });
 
     // Keyboard support for reaction area
@@ -5030,7 +5604,8 @@
       // Keep URL in sync with resolved route (avoids teacher hub showing under #/teacher-auth).
       const routeToHash = {
         dashboard: '#/', schedule: '#/schedule', games: '#/games', leaderboard: '#/leaderboard',
-        auth: '#/auth', 'teacher-auth': '#/teacher-auth', teacher: '#/teacher', 'teacher-stats': '#/teacher/stats',
+        chat: '#/chat', messages: '#/messages',
+        auth: '#/auth', 'teacher-auth': '#/teacher-auth', teacher: '#/teacher', 'teacher-present': '#/present', 'teacher-stats': '#/teacher/stats',
         'teacher-leaderboard': '#/teacher/leaderboard', 'teacher-training': '#/teacher/training',
         'teacher-notes': '#/teacher/notes', 'teacher-tools': '#/teacher/tools', admin: '#/admin', profile: '#/profile'
       };
@@ -5038,6 +5613,8 @@
       if (wantHash && window.location.hash !== wantHash) window.location.hash = wantHash;
       // Keep teacher deep links; render() shows an explicit access message for non-teachers.
       if (state.route === 'leaderboard') loadLeaderboard();
+      if (state.route === 'chat') loadClassChat();
+      if (state.route === 'messages') loadDmPeers();
       if (state.route === 'teacher-stats' && isTeacherRole(state.user)) loadTeacherStats();
       if (state.route === 'teacher-leaderboard' && isTeacherRole(state.user)) loadTeacherBoard();
       if (state.route === 'teacher-notes' && isTeacherRole(state.user)) loadTeacherNotes();

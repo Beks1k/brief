@@ -170,7 +170,108 @@ create policy teacher_sets_owner_delete on public.teacher_sets
   for delete to authenticated using (auth.uid() = user_id);
 ```
 
-> Публичных политик для оценок, квитанций, истории, объявлений и настроек нет: чтение/запись идут через серверные функции `/api/*` с `SUPABASE_SERVICE_ROLE_KEY`. Для заметок и наборов политики владельца добавлены дополнительно; сервер всё равно фильтрует каждый запрос по `user_id`.
+> Публичных политик для оценок, квитанций, истории, объявлений и настроек нет: чтение/запись идут через серверные функции `/api/*` с `SUPABASE_SERVICE_ROLE_KEY`. Для заметок и наборов политики владельца добавлены дополнительно; сервер всё равно фильтрует каждый запрос по `user_id`. Ниже добавлены только **read-only** политики, необходимые Realtime.
+
+#### Realtime: чат класса, личные сообщения и живые события
+
+Все записи остаются серверными: браузер отправляет `POST /api/chat`, сервер проверяет роль/статус/принадлежность и пишет через `service_role`. Supabase Realtime (WebSocket) только **доставляет уже записанные строки**. Браузер получает `SUPABASE_URL` и публичный `anon key` через `GET /api/chat?resource=config` и подключается с тем же access token, что и `/api/*`, поэтому RLS применяется к каждому событию. `service_role` в браузер не попадает.
+
+Выполните дополнительный SQL:
+
+```sql
+-- Таблицы сообщений. Запись только через /api/chat (service_role).
+create table if not exists public.class_messages (
+  id bigint generated always as identity primary key,
+  class_key text not null,
+  sender_id uuid not null references auth.users(id) on delete cascade,
+  sender_name text not null default '',
+  body text not null check (char_length(body) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+create index if not exists class_messages_class_id_idx on public.class_messages (class_key, id desc);
+
+create table if not exists public.direct_messages (
+  id bigint generated always as identity primary key,
+  sender_id uuid not null references auth.users(id) on delete cascade,
+  sender_name text not null default '',
+  recipient_id uuid not null references auth.users(id) on delete cascade,
+  recipient_name text not null default '',
+  body text not null check (char_length(body) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+create index if not exists direct_messages_pair_idx on public.direct_messages (sender_id, recipient_id, id desc);
+create index if not exists direct_messages_reverse_pair_idx on public.direct_messages (recipient_id, sender_id, id desc);
+
+alter table public.class_messages enable row level security;
+alter table public.direct_messages enable row level security;
+
+-- SECURITY DEFINER нужен, чтобы политики не зацикливались на RLS profiles.
+create or replace function public.brief_is_admin()
+returns boolean language sql security definer stable set search_path = public as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+revoke all on function public.brief_is_admin() from public;
+grant execute on function public.brief_is_admin() to authenticated;
+
+create or replace function public.brief_can_read_class(p_class_key text)
+returns boolean language sql security definer stable set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.status = 'active'
+      and (p.role in ('teacher', 'admin') or p.class_key = p_class_key)
+  );
+$$;
+revoke all on function public.brief_can_read_class(text) from public;
+grant execute on function public.brief_can_read_class(text) to authenticated;
+
+-- Своя строка профиля видна всегда (это и доставляет бан/разбан без перезагрузки).
+drop policy if exists profiles_self_select on public.profiles;
+create policy profiles_self_select on public.profiles
+  for select to authenticated using (auth.uid() = id);
+drop policy if exists profiles_admin_select on public.profiles;
+create policy profiles_admin_select on public.profiles
+  for select to authenticated using (public.brief_is_admin());
+
+drop policy if exists announcements_authenticated_select on public.announcements;
+create policy announcements_authenticated_select on public.announcements
+  for select to authenticated using (true);
+drop policy if exists app_settings_maintenance_select on public.app_settings;
+create policy app_settings_maintenance_select on public.app_settings
+  for select to authenticated using (key = 'maintenance');
+
+drop policy if exists class_messages_select on public.class_messages;
+create policy class_messages_select on public.class_messages
+  for select to authenticated using (public.brief_can_read_class(class_key));
+drop policy if exists direct_messages_select on public.direct_messages;
+create policy direct_messages_select on public.direct_messages
+  for select to authenticated using (auth.uid() = sender_id or auth.uid() = recipient_id);
+
+grant select on public.profiles, public.announcements, public.app_settings,
+  public.class_messages, public.direct_messages to authenticated;
+
+-- Realtime доставляет только таблицы, добавленные в публикацию.
+-- Блоки AND делают повторное выполнение SQL безопасным.
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles','announcements','app_settings','class_messages','direct_messages'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+```
+
+Поведение без перезагрузки:
+
+- `/api/admin-action` остаётся единственным источником бана/разбана, режима обслуживания и объявлений. Realtime доставляет изменение таблицы, и клиент сразу показывает экран блокировки, обновляет баннер объявлений или снимает блокировку.
+- `/api/chat` — единственная точка записи сообщений. Клиент добавляет сообщение в UI только после ответа сервера; Realtime-событие с тем же `id` дедуплицируется.
+- Ограничения Supabase Free: 200 одновременных WebSocket-соединений, 100 сообщений/с, 100 channel joins/с, 256 КБ на payload, 100 каналов на соединение, 2 млн сообщений/мес. При превышении клиент отключается и переподключается; приложение продолжает работать через POST/GET.
+- Браузер загружает Supabase JS с CDN (`esm.sh`). Если CDN недоступен, чат работает через POST + ручное обновление, живые события отключаются.
+- In-memory rate limit в `/api/chat` работает в рамках одного инстанса Vercel; для жёсткого лимита между инстансами нужен общий store (например, таблица Supabase).
 
 ### 3) Настройки Auth в Supabase
 
@@ -202,7 +303,7 @@ create policy teacher_sets_owner_delete on public.teacher_sets
 
 После деплоя:
 - фронтенд будет доступен по URL проекта;
-- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`, `/api/teacher`. Все учительские операции идут через последнюю функцию с параметром `?resource=stats|leaderboard|notes|sets`; роль проверяется сервером по авторизованному `user_id`. Это укладывается в лимит Hobby (10 функций вместо 13).
+- API будет доступно по `/api/auth-register`, `/api/auth-login`, `/api/me`, `/api/announcements`, `/api/admin-users`, `/api/admin-action`, `/api/leaderboard`, `/api/score-token`, `/api/scores`, `/api/teacher`, `/api/chat`. Все учительские операции идут через `/api/teacher` с параметром `?resource=stats|leaderboard|notes|sets`; весь чат и все личные сообщения — через `/api/chat` с `?resource=config|peers|class|dm` и `POST { action: 'class'|'dm', ... }`. Роль и статус проверяются сервером по авторизованному `user_id`. Это укладывается в лимит Hobby (11 функций вместо 13).
 
 ### 6) Портал учителя
 
