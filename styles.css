@@ -1953,6 +1953,11 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 
 /* Admin */
 .admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px; }
+.admin-requests-panel { margin-bottom: 24px; }
+.admin-pill { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 999px; background: #FFF6DD; color: #7A5A00; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.teacher-class-picker { display: flex; flex-direction: column; gap: 6px; min-width: 180px; }
+.teacher-class-picker-label { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.teacher-class-picker .select-wrap { min-width: 180px; }
 .check-row { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); }
 .check-row input { width: 18px; height: 18px; }
 .field-textarea { min-height: 96px; resize: vertical; }

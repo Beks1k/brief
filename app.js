@@ -95,6 +95,7 @@
     selectedClass: loadClass(),
     scheduleDay: getTodayKey() || 'mon',
     scheduleView: loadScheduleView(), // 'day' | 'week'
+    scheduleClass: null, // teachers can browse any class schedule
     // Reaction game
     reaction: {
       phase: 'idle', // idle | waiting | ready | too-early | result
@@ -196,6 +197,9 @@
     try { localStorage.setItem(STORAGE_KEY, v); } catch (e) { /* ignore */ }
   }
   function getEffectiveClass() {
+    if (state.user && isTeacherRole(state.user)) {
+      return state.scheduleClass || state.selectedClass || getDefaultClass();
+    }
     if (state.user && state.user.class_key) return state.user.class_key;
     return state.selectedClass;
   }
@@ -872,6 +876,7 @@
     const dayKey = state.scheduleDay;
     const todayKey = getTodayKey();
     const view = state.scheduleView;
+    const teacherView = isTeacherRole(state.user);
 
     const dayTabs = DAYS.map(d => {
       const active = d.key === dayKey ? 'is-active' : '';
@@ -884,7 +889,23 @@
       `;
     }).join('');
 
-    const headerMeta = `
+    const classOptions = teacherView
+      ? getAvailableGrades().flatMap(g => getClassesForGrade(g).map(c =>
+          `<option value="${c}" ${c === classKey ? 'selected' : ''}>${escapeHtml(classLabel(c))}</option>`
+        )).join('')
+      : '';
+
+    const headerMeta = teacherView ? `
+      <label class="teacher-class-picker">
+        <span class="teacher-class-picker-label">Класс</span>
+        <div class="select-wrap">
+          <select class="class-select" id="teacherScheduleClass">
+            ${classOptions}
+          </select>
+          <svg class="select-caret" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </div>
+      </label>
+    ` : `
       <p class="meta-date">${escapeHtml(classLabelText)}</p>
       <p class="meta-weekday">школа SL165</p>
     `;
@@ -893,8 +914,10 @@
       <div class="page page-schedule">
         ${renderPageHeader(
           'Расписание',
-          'Уроки на неделю',
-          `Класс ${escapeHtml(classLabelText)}. Выберите день или посмотрите всю неделю сразу.`,
+          teacherView ? 'Расписание всех классов' : 'Уроки на неделю',
+          teacherView
+            ? `Вы смотрите расписание ${escapeHtml(classLabelText)}. Можно выбрать любой класс.`
+            : `Класс ${escapeHtml(classLabelText)}. Выберите день или посмотрите всю неделю сразу.`,
           headerMeta
         )}
 
@@ -3546,16 +3569,24 @@
   function renderBlockedPage(info) {
     const blocked = info || { kind: 'maintenance', reason: '' };
     const isBan = blocked.kind === 'ban';
-    const title = isBan ? 'Аккаунт заблокирован' : 'Приложение заблокировано';
+    const isPending = blocked.kind === 'pending';
+    const title = isBan ? 'Аккаунт заблокирован' : (isPending ? 'Заявка учителя на проверке' : 'Приложение заблокировано');
     const lead = isBan
       ? 'Ваш аккаунт заблокирован администратором.'
-      : 'Приложение временно заблокировано администратором.';
+      : (isPending
+        ? 'Аккаунт учителя создан, но вход откроется только после подтверждения администратором.'
+        : 'Приложение временно заблокировано администратором.');
     const reason = blocked.reason || (isBan
       ? 'Причина не указана. Обратитесь к администратору.'
-      : 'Включён режим обслуживания. Попробуйте позже.');
+      : (isPending
+        ? 'После подтверждения войдите снова через портал учителя.'
+        : 'Включён режим обслуживания. Попробуйте позже.'));
     const note = isBan
       ? 'Если вы считаете блокировку ошибочной, обратитесь к администратору.'
-      : 'Если вы администратор, войдите под админ-аккаунтом, чтобы отключить режим обслуживания.';
+      : (isPending
+        ? 'Это обычная проверка заявки. Ученические аккаунты не затрагиваются.'
+        : 'Если вы администратор, войдите под админ-аккаунтом, чтобы отключить режим обслуживания.');
+    const actionLabel = isPending ? 'К порталу учителя' : 'Попробовать другой аккаунт';
 
     return `
       <div class="page page-maintenance">
@@ -3568,11 +3599,11 @@
             </div>
           </div>
           <div class="panel-body">
-            <p class="blocked-label">Причина блокировки</p>
+            <p class="blocked-label">${isPending ? 'Статус заявки' : 'Причина блокировки'}</p>
             <p class="blocked-reason">${escapeHtml(reason)}</p>
             <p class="field-hint">${note}</p>
             <div class="form-actions" style="margin-top: 18px;">
-              <button type="button" class="btn btn-secondary btn-sm" id="blockedDismissBtn">Попробовать другой аккаунт</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="blockedDismissBtn" data-blocked-kind="${escapeHtml(blocked.kind || '')}">${actionLabel}</button>
             </div>
           </div>
         </div>
@@ -3611,17 +3642,18 @@
       window.location.hash = '#/auth';
       return;
     }
-    if (state.user && state.route === 'auth' && authState.mode !== 'register' && authState.mode !== 'login') {
-      // noop
-    }
+    // Logged-in students who opened the teacher portal get a clear explanation instead of a redirect loop.
+    // (renderAuthPage() handles that case.)
+
     if (state.maintenance.enabled && state.user && state.user.role !== 'admin' && !publicRoute && state.route !== 'profile') {
       root.innerHTML = renderBlockedPage({ kind: 'maintenance', reason: state.maintenance.message || '' });
       return;
     }
     const isTeacherRoute = state.route === 'teacher' || state.route.startsWith('teacher-');
     if ((isTeacherRoute || state.presentation) && !isTeacherRole(state.user)) {
-      root.innerHTML = teacherAccessDenied();
-      return;
+      // Don't leave a misleading teacher URL showing the main screen.
+      if (window.location.hash !== '#/teacher-auth') window.location.hash = '#/teacher-auth';
+      state.route = 'teacher-auth';
     }
 
     let html = '';
@@ -3757,9 +3789,9 @@
       const err = new Error((data && data.error) || 'Ошибка запроса');
       err.status = res.status;
       err.data = data;
-      // If session became invalid/banned or maintenance is on, force local logout and show the reason.
+      // If session became invalid/banned/pending or maintenance is on, force local logout and show the reason.
       const isBlockedError = res.status === 403 && data && (
-        data.error === 'banned' || data.error === 'maintenance' || data.error === 'Аккаунт заблокирован.'
+        data.error === 'banned' || data.error === 'maintenance' || data.error === 'pending' || data.error === 'Аккаунт заблокирован.'
       );
       if (res.status === 401 || isBlockedError) {
         clearAuth();
@@ -3770,10 +3802,12 @@
         } else if (data && data.error === 'maintenance') {
           state.maintenance = data.maintenance || state.maintenance;
           state.blocked = { kind: 'maintenance', reason: (data.maintenance && data.maintenance.message) || '' };
+        } else if (data && data.error === 'pending') {
+          state.blocked = { kind: 'pending', reason: data.message || 'Аккаунт учителя ожидает подтверждения администратором.' };
         }
         updateAuthFooter();
         if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
-        if (state.route !== 'auth') window.location.hash = '#/auth';
+        if (state.route !== 'auth' && state.route !== 'teacher-auth') window.location.hash = '#/auth';
       }
       throw err;
     }
@@ -3792,9 +3826,13 @@
       state.user = data.user;
       state.blocked = null;
       state.maintenance = data.maintenance || { enabled: false, message: '' };
-      if (state.user && state.user.class_key) {
+      if (state.user && state.user.class_key && !isTeacherRole(state.user)) {
         state.selectedClass = state.user.class_key;
         saveClass(state.user.class_key);
+      } else if (state.user && isTeacherRole(state.user)) {
+        // Teachers can browse any class schedule; keep their last selected class.
+        const saved = loadClass();
+        state.selectedClass = saved || getDefaultClass();
       }
       saveAuth(auth.token, data.user);
       state.authChecked = true;
@@ -3805,8 +3843,10 @@
         state.blocked = { kind: 'maintenance', reason: e.data.maintenance.message || '' };
       } else if (e && e.status === 403 && e.data && e.data.error === 'banned') {
         state.blocked = { kind: 'ban', reason: e.data.reason || 'Причина не указана. Обратитесь к администратору.' };
+      } else if (e && e.status === 403 && e.data && e.data.error === 'pending') {
+        state.blocked = { kind: 'pending', reason: e.data.message || 'Аккаунт учителя ожидает подтверждения администратором.' };
       }
-      // apiFetch already clears invalid/banned sessions
+      // apiFetch already clears invalid/banned/pending sessions
       state.authChecked = true;
       return null;
     }
@@ -3855,6 +3895,48 @@
           </div>
         </div>
       </div>
+    `;
+  }
+
+  function renderAdminTeacherRequestsSection() {
+    const rows = (state.adminUsers || []).filter(u => u.role === 'teacher' && u.status === 'review');
+    return `
+      <section class="panel admin-requests-panel" id="adminTeacherRequestsSection">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Заявки учителей</h2>
+            <p class="panel-subtitle">Подтвердите аккаунт, чтобы учитель смог войти в кабинет</p>
+          </div>
+          <span class="admin-pill">${rows.length} ${rows.length === 1 ? 'заявка' : (rows.length > 1 && rows.length < 5 ? 'заявки' : 'заявок')}</span>
+        </div>
+        ${state.adminLoading ? `<p class="info-empty">Загрузка...</p>` : ''}
+        ${!state.adminLoading && !rows.length ? `<p class="info-empty">Новых заявок на регистрацию учителя нет.</p>` : ''}
+        ${rows.length ? `
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>Имя / Email</th><th>Дата заявки</th><th>Статус</th><th>Действие</th></tr></thead>
+              <tbody>
+                ${rows.map(u => `
+                  <tr>
+                    <td>
+                      <div class="admin-user-name">${escapeHtml(u.name || '—')}</div>
+                      <div class="admin-user-email">${escapeHtml(u.email || '')}</div>
+                    </td>
+                    <td>${escapeHtml(u.created_at ? new Date(u.created_at).toLocaleString('ru-RU') : '—')}</td>
+                    <td><span class="status-pill is-review">Ожидает подтверждения</span></td>
+                    <td>
+                      <div class="admin-actions">
+                        <button type="button" class="btn btn-primary btn-sm" data-admin-action="approve_teacher" data-user-id="${escapeHtml(u.id)}">Подтвердить</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-admin-action="ban" data-user-id="${escapeHtml(u.id)}">Отклонить</button>
+                      </div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </section>
     `;
   }
 
@@ -3938,8 +4020,9 @@
   function updateAdminUsersSection() {
     if (state.route !== 'admin') return;
     const el = document.getElementById('adminUsersSection');
-    if (!el) return;
-    el.outerHTML = renderAdminUsersSection();
+    if (el) el.outerHTML = renderAdminUsersSection();
+    const req = document.getElementById('adminTeacherRequestsSection');
+    if (req) req.outerHTML = renderAdminTeacherRequestsSection();
   }
 
   async function loadAdminUsers() {
@@ -3965,7 +4048,9 @@
     const maint = state.maintenance || { enabled: false, message: '' };
     return `
       <div class="page page-admin">
-        ${renderPageHeader('Админ', 'Панель управления', 'Пользователи, результаты, модерация, объявления и режим обслуживания.', renderMetaDate())}
+        ${renderPageHeader('Админ', 'Панель управления', 'Заявки учителей, пользователи, модерация, объявления и режим обслуживания.', renderMetaDate())}
+
+        ${renderAdminTeacherRequestsSection()}
 
         <div class="admin-grid">
           <section class="panel">
@@ -4135,7 +4220,32 @@
 
   function renderAuthPage() {
     if (state.user) {
-      window.location.hash = '#/profile';
+      const teacherPortal = state.route === 'teacher-auth';
+      if (teacherPortal && !isTeacherRole(state.user)) {
+        return `
+          <div class="page page-auth">
+            ${renderPageHeader('Портал учителя', 'Нужен аккаунт учителя', 'Вы вошли как ученик. Чтобы работать в кабинете учителя, выйдите и войдите через учительский аккаунт.', renderMetaDate())}
+            <div class="panel auth-panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Доступ только для учителей</h2>
+                  <p class="panel-subtitle">Текущий аккаунт: ${escapeHtml(state.user.name || state.user.email || 'пользователь')}</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="form-stack">
+                  <p class="field-hint">Учительский кабинет, заметки, тренировки и режим показа доступны только аккаунтам с ролью учителя после подтверждения администратором.</p>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-primary" id="logoutToTeacherAuthBtn">Выйти и войти как учитель</button>
+                    <a class="btn btn-secondary" href="#/">На главную</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      window.location.hash = isTeacherRole(state.user) ? '#/teacher' : '#/profile';
       return '';
     }
     const auth = getAuth();
@@ -4247,10 +4357,20 @@
       if (!(target instanceof Element)) return;
 
       if (target.closest('#blockedDismissBtn')) {
+        const kind = target.closest('#blockedDismissBtn').getAttribute('data-blocked-kind') || (state.blocked && state.blocked.kind) || '';
         state.blocked = null;
-        window.location.hash = '#/auth';
-        state.route = 'auth';
+        const next = kind === 'pending' ? '#/teacher-auth' : '#/auth';
+        window.location.hash = next;
+        state.route = next === '#/teacher-auth' ? 'teacher-auth' : 'auth';
         updateAuthFooter();
+        render({ scroll: true });
+        return;
+      }
+
+      if (target.closest('#logoutToTeacherAuthBtn')) {
+        logout();
+        window.location.hash = '#/teacher-auth';
+        state.route = 'teacher-auth';
         render({ scroll: true });
         return;
       }
@@ -4671,6 +4791,10 @@
             state.blocked = null;
             state.maintenance = data.maintenance || { enabled: false, message: '' };
             if (state.user.class_key && state.user.role !== 'teacher') { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
+            if (isTeacherRole(state.user)) {
+              state.scheduleClass = state.scheduleClass || loadClass() || getDefaultClass();
+              state.selectedClass = state.scheduleClass;
+            }
             authState.loading = false;
             updateAuthFooter();
             if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
@@ -4794,6 +4918,18 @@
       }
     });
 
+    document.addEventListener('change', (event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLElement)) return;
+      if (el.id === 'teacherScheduleClass') {
+        state.scheduleClass = String(el.value || getDefaultClass());
+        state.selectedClass = state.scheduleClass;
+        saveClass(state.scheduleClass);
+        render();
+        return;
+      }
+    });
+
     // Keyboard support for reaction area
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
@@ -4879,16 +5015,27 @@
       // If logged in and on an auth route, open the right home page.
       let target = initialRoute;
       if (initialRoute === 'auth' || initialRoute === 'dashboard' || initialRoute === 'teacher-auth') {
-        target = initialRoute === 'teacher-auth' && isTeacherRole(state.user) ? 'teacher' : 'dashboard';
+        if (isTeacherRole(state.user)) target = 'teacher';
+        else if (initialRoute === 'teacher-auth') target = 'teacher-auth'; // show "log in as teacher" explanation
+        else target = 'dashboard';
       }
       state.route = target;
       if (state.route === 'admin' && state.user.role !== 'admin') state.route = 'dashboard';
-      if ((state.route === 'teacher' || state.route.startsWith('teacher-')) && !isTeacherRole(state.user)) state.route = 'dashboard';
+      // Keep URL in sync with resolved route (avoids teacher hub showing under #/teacher-auth).
+      const routeToHash = {
+        dashboard: '#/', schedule: '#/schedule', games: '#/games', leaderboard: '#/leaderboard',
+        auth: '#/auth', 'teacher-auth': '#/teacher-auth', teacher: '#/teacher', 'teacher-stats': '#/teacher/stats',
+        'teacher-leaderboard': '#/teacher/leaderboard', 'teacher-training': '#/teacher/training',
+        'teacher-notes': '#/teacher/notes', 'teacher-tools': '#/teacher/tools', admin: '#/admin', profile: '#/profile'
+      };
+      const wantHash = routeToHash[state.route];
+      if (wantHash && window.location.hash !== wantHash) window.location.hash = wantHash;
+      // Keep teacher deep links; render() shows an explicit access message for non-teachers.
       if (state.route === 'leaderboard') loadLeaderboard();
-      if (state.route === 'teacher-stats') loadTeacherStats();
-      if (state.route === 'teacher-leaderboard') loadTeacherBoard();
-      if (state.route === 'teacher-notes') loadTeacherNotes();
-      if (state.route === 'teacher-training') loadTeacherSets();
+      if (state.route === 'teacher-stats' && isTeacherRole(state.user)) loadTeacherStats();
+      if (state.route === 'teacher-leaderboard' && isTeacherRole(state.user)) loadTeacherBoard();
+      if (state.route === 'teacher-notes' && isTeacherRole(state.user)) loadTeacherNotes();
+      if (state.route === 'teacher-training' && isTeacherRole(state.user)) loadTeacherSets();
       if (state.route === 'admin' && state.user.role === 'admin') loadAdminUsers();
     } else {
       state.route = initialRoute === 'teacher-auth' ? 'teacher-auth' : 'auth';
