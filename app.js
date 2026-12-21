@@ -21,6 +21,8 @@
   const STORAGE_KEY = 'brief_sl165_class_v2';
   const SCHEDULE_VIEW_KEY = 'brief_sl165_schedule_view';
   const AUTH_TOKEN_KEY = 'brief_sl165_token';
+  const AUTH_REFRESH_KEY = 'brief_sl165_refresh';
+  const AUTH_EXPIRES_KEY = 'brief_sl165_expires_at';
   const AUTH_USER_KEY = 'brief_sl165_user';
 
   // Server-enforced score limits. Values outside min/max are rejected; values
@@ -180,6 +182,10 @@
       setsError: null,
       editingSetId: null,
       practice: null,
+      draftKind: 'vocabulary',
+      draftVocab: [{ term: '', definition: '' }],
+      draftQuiz: [{ question: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }],
+      draftReady: false,
       tools: {
         min: '1', max: '100', lastNumber: null,
         names: 'Алия\nБек\nДана', pickedName: null,
@@ -3035,33 +3041,177 @@
     `;
   }
 
-  function parseTeacherSetItems(kind, raw) {
-    const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
-    if (!lines.length) throw new Error('Добавьте хотя бы один элемент.');
-    if (lines.length > 100) throw new Error('Максимум 100 элементов в наборе.');
-    if (kind === 'vocabulary') {
-      return lines.map(line => {
-        const parts = line.split('|').map(s => s.trim());
-        if (parts.length < 2 || !parts[0] || !parts[1]) {
-          throw new Error('Формат строки: слово | перевод.');
-        }
-        return { term: parts[0].slice(0, 200), definition: parts.slice(1).join('|').trim().slice(0, 1000) };
-      });
+  function normalizeTeacherQuizAnswers(item) {
+    const options = Array.isArray(item && item.options) ? item.options : [];
+    const raw = item && Object.prototype.hasOwnProperty.call(item, 'answers') ? item.answers : item ? item.answer : null;
+    let indices = [];
+    if (Array.isArray(raw)) {
+      indices = raw.map(v => Number(v)).filter(v => Number.isInteger(v) && v >= 0 && v < options.length);
+    } else if (Number.isInteger(raw)) {
+      if (raw >= 0 && raw < options.length) indices = [raw];
+    } else if (typeof raw === 'string') {
+      const idx = options.indexOf(raw);
+      if (idx >= 0) indices = [idx];
     }
-    return lines.map(line => {
-      const parts = line.split('|').map(s => s.trim());
-      if (parts.length < 3 || !parts[0] || !parts[1]) {
-        throw new Error('Формат строки: вопрос | вариант1,вариант2 | номер ответа.');
-      }
-      const options = parts[1].split(',').map(s => s.trim()).filter(Boolean).slice(0, 6);
-      if (options.length < 2) throw new Error('Нужно минимум два варианта ответа.');
-      const answerRaw = parts[2];
-      const numeric = Number(answerRaw);
-      const answer = Number.isInteger(numeric) && numeric >= 1 && numeric <= options.length
-        ? numeric - 1
-        : answerRaw;
-      return { question: parts[0].slice(0, 500), options: options.map(o => o.slice(0, 300)), answer };
+    return Array.from(new Set(indices));
+  }
+
+  function syncTeacherSetDraft(force) {
+    const t = state.teacher;
+    const editing = (t.sets || []).find(s => s.id === t.editingSetId) || null;
+    const key = (editing ? editing.id : 'new') + ':' + (editing ? editing.updated_at || '' : '');
+    if (!force && t.draftReady && t.draftKey === key) return;
+    t.draftKey = key;
+    t.draftReady = true;
+    t.draftKind = editing ? (editing.kind || 'vocabulary') : (t.draftKind || 'vocabulary');
+    if (editing && editing.kind === 'quiz') {
+      const items = Array.isArray(editing.items) && editing.items.length ? editing.items : [];
+      t.draftQuiz = items.map(item => {
+        const options = Array.isArray(item.options) && item.options.length ? item.options : ['', ''];
+        const answers = normalizeTeacherQuizAnswers(item);
+        return {
+          question: String(item.question || ''),
+          options: options.map((opt, idx) => ({ text: String(opt || ''), correct: answers.includes(idx) }))
+        };
+      });
+      if (!t.draftQuiz.length) t.draftQuiz = [{ question: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }];
+    } else if (editing && editing.kind === 'vocabulary') {
+      const items = Array.isArray(editing.items) && editing.items.length ? editing.items : [];
+      t.draftVocab = items.map(item => ({ term: String(item.term || ''), definition: String(item.definition || '') }));
+      if (!t.draftVocab.length) t.draftVocab = [{ term: '', definition: '' }];
+    } else {
+      if (!Array.isArray(t.draftVocab) || !t.draftVocab.length) t.draftVocab = [{ term: '', definition: '' }];
+      if (!Array.isArray(t.draftQuiz) || !t.draftQuiz.length) t.draftQuiz = [{ question: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }];
+    }
+  }
+
+  function collectTeacherSetItems(kind) {
+    if (kind === 'vocabulary') {
+      const rows = Array.from(document.querySelectorAll('[data-vocab-row]'));
+      const items = rows.map(row => {
+        const term = String(row.querySelector('[data-vocab-term]')?.value || '').trim().slice(0, 200);
+        const definition = String(row.querySelector('[data-vocab-def]')?.value || '').trim().slice(0, 1000);
+        return { term, definition };
+      }).filter(item => item.term || item.definition);
+      if (!items.length) throw new Error('Добавьте хотя бы одно слово.');
+      if (items.length > 100) throw new Error('Максимум 100 элементов в наборе.');
+      items.forEach((item, idx) => {
+        if (!item.term || !item.definition) throw new Error(`Заполните слово и перевод в строке ${idx + 1}.`);
+      });
+      return items;
+    }
+
+    const cards = Array.from(document.querySelectorAll('[data-quiz-question]'));
+    const items = cards.map((card) => {
+      const question = String(card.querySelector('[data-quiz-question-text]')?.value || '').trim().slice(0, 500);
+      const optionRows = Array.from(card.querySelectorAll('[data-quiz-option]'));
+      const options = [];
+      const answers = [];
+      optionRows.forEach((row) => {
+        const text = String(row.querySelector('[data-quiz-option-text]')?.value || '').trim().slice(0, 300);
+        const correct = Boolean(row.querySelector('[data-quiz-option-correct]')?.checked);
+        if (!text && !correct) return;
+        const idx = options.length;
+        options.push(text);
+        if (correct) answers.push(idx);
+      });
+      return { question, options, answers };
+    }).filter(item => item.question || item.options.length || item.answers.length);
+
+    if (!items.length) throw new Error('Добавьте хотя бы один вопрос.');
+    if (items.length > 100) throw new Error('Максимум 100 элементов в наборе.');
+    items.forEach((item, idx) => {
+      if (!item.question) throw new Error(`Введите текст вопроса №${idx + 1}.`);
+      if (item.options.length < 2) throw new Error(`В вопросе №${idx + 1} нужно минимум 2 варианта ответа.`);
+      if (item.options.some(opt => !opt)) throw new Error(`Заполните все варианты ответа в вопросе №${idx + 1} или удалите пустые.`);
+      if (item.options.length > 8) throw new Error(`В вопросе №${idx + 1} не более 8 вариантов.`);
+      if (!item.answers.length) throw new Error(`Отметьте правильный ответ в вопросе №${idx + 1}.`);
     });
+    // Store as answer:number for single-answer compatibility, answers:number[] when multiple.
+    return items.map(item => ({
+      question: item.question,
+      options: item.options,
+      answer: item.answers[0],
+      answers: item.answers
+    }));
+  }
+
+  function readTeacherDraftFromDom() {
+    const t = state.teacher;
+    const kindSel = document.getElementById('teacherSetKind');
+    const kind = String((kindSel && kindSel.value) || t.draftKind || 'vocabulary');
+    t.draftKind = kind;
+    const vocabRows = Array.from(document.querySelectorAll('[data-vocab-row]'));
+    if (vocabRows.length) {
+      t.draftVocab = vocabRows.map(row => ({
+        term: String(row.querySelector('[data-vocab-term]')?.value || ''),
+        definition: String(row.querySelector('[data-vocab-def]')?.value || '')
+      }));
+    }
+    const quizCards = Array.from(document.querySelectorAll('[data-quiz-question]'));
+    if (quizCards.length) {
+      t.draftQuiz = quizCards.map(card => ({
+        question: String(card.querySelector('[data-quiz-question-text]')?.value || ''),
+        options: Array.from(card.querySelectorAll('[data-quiz-option]')).map(row => ({
+          text: String(row.querySelector('[data-quiz-option-text]')?.value || ''),
+          correct: Boolean(row.querySelector('[data-quiz-option-correct]')?.checked)
+        }))
+      }));
+    }
+  }
+
+  function renderTeacherVocabBuilder() {
+    const rows = state.teacher.draftVocab || [];
+    return `
+      <div class="builder-block">
+        <div class="builder-head"><span class="field-label">Слова</span><span class="builder-head-note">слово и перевод</span></div>
+        <div class="builder-list" id="vocabBuilder">
+          ${rows.map((row, idx) => `
+            <div class="builder-row vocab-row" data-vocab-row="${idx}">
+              <span class="builder-index">${idx + 1}</span>
+              <input class="field-input" data-vocab-term type="text" maxlength="200" placeholder="Слово / термин" value="${escapeHtml(row.term || '')}">
+              <input class="field-input" data-vocab-def type="text" maxlength="1000" placeholder="Перевод / определение" value="${escapeHtml(row.definition || '')}">
+              <button type="button" class="btn btn-ghost btn-sm builder-remove" data-vocab-remove="${idx}" aria-label="Удалить слово" title="Удалить" ${rows.length === 1 ? 'disabled' : ''}>✕</button>
+            </div>
+          `).join('')}
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="addVocabRow">+ Добавить слово</button>
+      </div>
+    `;
+  }
+
+  function renderTeacherQuizBuilder() {
+    const questions = state.teacher.draftQuiz || [];
+    return `
+      <div class="builder-block">
+        <div class="builder-head"><span class="field-label">Вопросы</span><span class="builder-head-note">отметьте один или несколько правильных ответов</span></div>
+        <div class="builder-list" id="quizBuilder">
+          ${questions.map((q, qIdx) => `
+            <div class="builder-question" data-quiz-question="${qIdx}">
+              <div class="builder-question-head">
+                <label class="field-label" for="quizQ${qIdx}">Вопрос ${qIdx + 1}</label>
+                <button type="button" class="btn btn-ghost btn-sm builder-remove" data-quiz-remove="${qIdx}" aria-label="Удалить вопрос" title="Удалить вопрос" ${questions.length === 1 ? 'disabled' : ''}>Удалить</button>
+              </div>
+              <input class="field-input" id="quizQ${qIdx}" data-quiz-question-text type="text" maxlength="500" placeholder="Введите вопрос" value="${escapeHtml(q.question || '')}">
+              <div class="builder-options">
+                ${(q.options || []).map((opt, oIdx) => `
+                  <div class="builder-option" data-quiz-option="${oIdx}">
+                    <label class="builder-check" title="Правильный ответ">
+                      <input type="checkbox" data-quiz-option-correct ${opt.correct ? 'checked' : ''}>
+                      <span class="builder-check-ui" aria-hidden="true"></span>
+                    </label>
+                    <input class="field-input" data-quiz-option-text type="text" maxlength="200" placeholder="Вариант ${oIdx + 1}" value="${escapeHtml(opt.text || '')}">
+                    <button type="button" class="btn btn-ghost btn-sm builder-remove" data-quiz-option-remove="${qIdx}:${oIdx}" aria-label="Удалить вариант" title="Удалить вариант" ${(q.options || []).length <= 2 ? 'disabled' : ''}>✕</button>
+                  </div>
+                `).join('')}
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-quiz-add-option="${qIdx}">+ Добавить вариант</button>
+            </div>
+          `).join('')}
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="addQuizQuestion">+ Добавить вопрос</button>
+      </div>
+    `;
   }
 
   function renderTeacherTrainingPage() {
@@ -3069,15 +3219,8 @@
     const t = state.teacher;
     const sets = t.sets || [];
     const editing = sets.find(s => s.id === t.editingSetId) || null;
-    const kind = editing ? editing.kind : 'vocabulary';
-    const itemsText = editing
-      ? (editing.kind === 'vocabulary'
-        ? (editing.items || []).map(i => `${i.term} | ${i.definition}`).join('\n')
-        : (editing.items || []).map(i => `${i.question} | ${i.options.join(',')} | ${typeof i.answer === 'number' ? i.answer + 1 : i.answer}`).join('\n'))
-      : '';
-    const hint = kind === 'vocabulary'
-      ? 'Одна строка на слово: <code>слово | перевод</code>.'
-      : 'Одна строка на вопрос: <code>вопрос | А,Б,В | 2</code> (номер ответа или его текст).';
+    syncTeacherSetDraft(false);
+    const kind = editing ? editing.kind : (t.draftKind || 'vocabulary');
     const practice = t.practice;
     const item = practice ? practice.items[practice.index] : null;
 
@@ -3092,15 +3235,13 @@
                 <div><label class="field-label" for="teacherSetTitle">Название</label><input class="field-input" id="teacherSetTitle" type="text" maxlength="200" required value="${escapeHtml(editing ? editing.title : '')}"></div>
                 <div><label class="field-label" for="teacherSetDescription">Описание</label><input class="field-input" id="teacherSetDescription" type="text" maxlength="500" value="${escapeHtml(editing ? editing.description || '' : '')}"></div>
                 <div><label class="field-label" for="teacherSetKind">Тип</label>
-                  <select class="class-select" id="teacherSetKind">
+                  <select class="class-select" id="teacherSetKind" ${editing ? 'disabled' : ''}>
                     <option value="vocabulary" ${kind === 'vocabulary' ? 'selected' : ''}>Словарь</option>
                     <option value="quiz" ${kind === 'quiz' ? 'selected' : ''}>Вопросы и ответы</option>
                   </select>
+                  ${editing ? '<p class="field-hint">Тип существующего набора менять нельзя.</p>' : ''}
                 </div>
-                <div><label class="field-label" for="teacherSetItems">Элементы</label>
-                  <textarea class="field-input field-textarea" id="teacherSetItems" rows="10" required placeholder="${kind === 'vocabulary' ? 'мама | mother' : 'Столица Казахстана? | Астана,Алматы,Шымкент | 1'}">${escapeHtml(itemsText)}</textarea>
-                  <p class="field-hint">${hint}</p>
-                </div>
+                ${kind === 'quiz' ? renderTeacherQuizBuilder() : renderTeacherVocabBuilder()}
                 <div class="form-actions">
                   <button type="submit" class="btn btn-primary btn-sm">${editing ? 'Сохранить' : 'Создать'}</button>
                   ${editing ? `<button type="button" class="btn btn-secondary btn-sm" id="teacherSetCancel">Отмена</button>` : ''}
@@ -3139,12 +3280,27 @@
                   ${practice.revealed ? `<p class="practice-answer">${escapeHtml(item.definition)}</p>` : `<button type="button" class="btn btn-secondary" data-teacher-practice-reveal>Показать перевод</button>`}
                 ` : `
                   <p class="practice-question">${escapeHtml(item.question)}</p>
-                  <div class="practice-options">
-                    ${item.options.map((opt, idx) => `
-                      <button type="button" class="btn btn-secondary ${practice.revealed && idx === (typeof item.answer === 'number' ? item.answer : -1) ? 'is-correct' : ''}" data-teacher-practice-option="${idx}">${escapeHtml(opt)}</button>
-                    `).join('')}
+                  <div class="practice-options practice-options-multi">
+                    ${item.options.map((opt, idx) => {
+                      const correctSet = (practice.correctSet || []);
+                      const picked = (practice.picked || []).includes(idx);
+                      const isCorrect = correctSet.includes(idx);
+                      let cls = 'btn btn-secondary practice-option-btn';
+                      if (practice.revealed) {
+                        if (isCorrect) cls += ' is-correct';
+                        else if (picked) cls += ' is-wrong';
+                      } else if (picked) {
+                        cls += ' is-selected';
+                      }
+                      return `
+                        <button type="button" class="${cls}" data-teacher-practice-option="${idx}">
+                          <span class="practice-option-mark" aria-hidden="true">${practice.revealed ? (isCorrect ? '✓' : (picked ? '•' : '')) : (picked ? '✓' : '')}</span>
+                          <span class="practice-option-text">${escapeHtml(opt)}</span>
+                        </button>
+                      `;
+                    }).join('')}
                   </div>
-                  ${practice.revealed ? `<p class="practice-answer">Правильный ответ: ${escapeHtml(typeof item.answer === 'number' ? item.options[item.answer] : item.answer)}</p>` : ''}
+                  ${!practice.revealed ? `<div class="form-actions"><button type="button" class="btn btn-primary btn-sm" data-teacher-practice-check>Проверить</button></div>` : `<p class="practice-answer">${(practice.correctSet || []).length > 1 ? 'Правильные ответы: ' : 'Правильный ответ: '}${escapeHtml((practice.correctSet || []).map(i => item.options[i]).join(', '))}</p>`}
                 `}
                 <div class="form-actions">
                   ${practice.revealed ? `<button type="button" class="btn btn-primary" data-teacher-practice-next>${practice.index + 1 >= practice.items.length ? 'Завершить' : 'Дальше'}</button>` : ''}
@@ -3822,18 +3978,101 @@
   function loadAuth() {
     try {
       const token = localStorage.getItem(AUTH_TOKEN_KEY);
+      const refreshToken = localStorage.getItem(AUTH_REFRESH_KEY);
+      const expiresAtRaw = localStorage.getItem(AUTH_EXPIRES_KEY);
       const userRaw = localStorage.getItem(AUTH_USER_KEY);
-      return { token: token || null, user: userRaw ? JSON.parse(userRaw) : null };
-    } catch (e) { return { token: null, user: null }; }
+      return {
+        token: token || null,
+        refreshToken: refreshToken || null,
+        expiresAt: expiresAtRaw ? Number(expiresAtRaw) : null,
+        user: userRaw ? JSON.parse(userRaw) : null
+      };
+    } catch (e) { return { token: null, refreshToken: null, expiresAt: null, user: null }; }
   }
-  function saveAuth(token, user) {
+  function saveAuth(session, user) {
     try {
-      localStorage.setItem(AUTH_TOKEN_KEY, token);
+      const token = session && typeof session === 'object' ? session.token : session;
+      const refreshToken = session && typeof session === 'object' ? session.refresh_token : null;
+      const expiresAt = session && typeof session === 'object' ? session.expires_at : null;
+      localStorage.setItem(AUTH_TOKEN_KEY, token || '');
+      if (refreshToken) localStorage.setItem(AUTH_REFRESH_KEY, refreshToken);
+      else localStorage.removeItem(AUTH_REFRESH_KEY);
+      if (expiresAt) localStorage.setItem(AUTH_EXPIRES_KEY, String(expiresAt));
+      else localStorage.removeItem(AUTH_EXPIRES_KEY);
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
     } catch (e) { /* ignore */ }
   }
   function clearAuth() {
-    try { localStorage.removeItem(AUTH_TOKEN_KEY); localStorage.removeItem(AUTH_USER_KEY); } catch(e) {}
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(AUTH_REFRESH_KEY);
+      localStorage.removeItem(AUTH_EXPIRES_KEY);
+      localStorage.removeItem(AUTH_USER_KEY);
+    } catch(e) {}
+  }
+  function authExpiresSoon(auth) {
+    if (!auth || !auth.expiresAt) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    return auth.expiresAt - nowSec < 120;
+  }
+  let refreshSessionPromise = null;
+  async function refreshSession() {
+    if (refreshSessionPromise) return refreshSessionPromise;
+    refreshSessionPromise = (async () => {
+      const auth = loadAuth();
+      if (!auth.refreshToken) return null;
+      try {
+        const res = await fetch('/api/auth-refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: auth.refreshToken })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data || !data.token || !data.user) {
+          const err = new Error((data && data.error) || 'refresh failed');
+          err.status = res.status;
+          err.data = data;
+          throw err;
+        }
+        saveAuth({
+          token: data.token,
+          refresh_token: data.refresh_token || auth.refreshToken,
+          expires_at: data.expires_at || null
+        }, data.user);
+        state.user = data.user;
+        state.blocked = null;
+        state.maintenance = data.maintenance || { enabled: false, message: '' };
+        // Realtime access is bound to the access token; update the client too.
+        if (state.user && !state.blocked) ensureRealtime();
+        return loadAuth();
+      } catch (e) {
+        // If refresh was explicitly rejected because account is blocked/maintenance/pending,
+        // surface that state so the UI shows the real reason instead of a silent logout loop.
+        const data = e && e.data;
+        const isBlocked = e && e.status === 403 && data && (data.error === 'banned' || data.error === 'maintenance' || data.error === 'pending');
+        if (isBlocked) {
+          clearAuth();
+          teardownRealtime();
+          state.user = null;
+          state.authChecked = true;
+          if (data.error === 'banned') {
+            state.blocked = { kind: 'ban', reason: data.reason || 'Причина не указана. Обратитесь к администратору.' };
+          } else if (data.error === 'maintenance') {
+            state.maintenance = data.maintenance || state.maintenance;
+            state.blocked = { kind: 'maintenance', reason: (data.maintenance && data.maintenance.message) || '' };
+          } else if (data.error === 'pending') {
+            state.blocked = { kind: 'pending', reason: data.message || 'Аккаунт учителя ожидает подтверждения администратором.' };
+          }
+          updateAuthFooter();
+          if (window.__briefRefreshClassSelectors) window.__briefRefreshClassSelectors();
+          if (state.route !== 'auth' && state.route !== 'teacher-auth') window.location.hash = '#/auth';
+        }
+        return null;
+      } finally {
+        refreshSessionPromise = null;
+      }
+    })();
+    return refreshSessionPromise;
   }
   // Full client-side logout: token AND in-memory user must be cleared together,
   // otherwise the UI still behaves as logged-in until a page reload.
@@ -3867,12 +4106,32 @@
 
   async function apiFetch(path, options) {
     const opts = Object.assign({ headers: {} }, options);
-    const auth = getAuth();
+    let auth = getAuth();
+    // Proactively refresh near-expiry access tokens so long-lived sessions
+    // (including 12h+ idle periods) keep working without forcing logout.
+    if (auth.token && auth.refreshToken && authExpiresSoon(auth) && path !== '/api/auth-refresh') {
+      const refreshed = await refreshSession();
+      if (refreshed && refreshed.token) auth = refreshed;
+    }
     opts.headers = Object.assign({}, opts.headers);
     if (auth.token) opts.headers['Authorization'] = 'Bearer ' + auth.token;
     if (opts.body && !opts.headers['Content-Type']) opts.headers['Content-Type'] = 'application/json';
-    const res = await fetch(path, opts);
-    const data = await res.json().catch(() => ({}));
+    let res = await fetch(path, opts);
+    let data = await res.json().catch(() => ({}));
+
+    // If the access token expired, try one silent refresh+retry before giving up.
+    if (res.status === 401 && auth.refreshToken && path !== '/api/auth-refresh' && path !== '/api/auth-login' && path !== '/api/auth-register') {
+      const refreshed = await refreshSession();
+      if (refreshed && refreshed.token) {
+        const retryOpts = Object.assign({ headers: {} }, options);
+        retryOpts.headers = Object.assign({}, retryOpts.headers);
+        retryOpts.headers['Authorization'] = 'Bearer ' + refreshed.token;
+        if (retryOpts.body && !retryOpts.headers['Content-Type']) retryOpts.headers['Content-Type'] = 'application/json';
+        res = await fetch(path, retryOpts);
+        data = await res.json().catch(() => ({}));
+      }
+    }
+
     if (!res.ok) {
       const err = new Error((data && data.error) || 'Ошибка запроса');
       err.status = res.status;
@@ -4134,11 +4393,16 @@
   }
 
   async function syncSession() {
-    const auth = getAuth();
+    let auth = getAuth();
     if (!auth.token) {
       state.user = null;
       state.authChecked = true;
       return null;
+    }
+    // Refresh expired/near-expiry sessions before the first authenticated call.
+    if (auth.refreshToken && (!auth.expiresAt || authExpiresSoon(auth) || !state.user)) {
+      const refreshed = await refreshSession();
+      if (refreshed && refreshed.token) auth = refreshed;
     }
     try {
       const data = await apiFetch('/api/me', { method: 'GET' });
@@ -4154,7 +4418,8 @@
         state.scheduleClass = (saved && getSchedules()[getGradeFromClass(saved)] && getSchedules()[getGradeFromClass(saved)][saved]) ? saved : getDefaultClass();
         state.selectedClass = state.scheduleClass;
       }
-      saveAuth(auth.token, data.user);
+      const latestAuth = getAuth();
+      saveAuth({ token: latestAuth.token, refresh_token: latestAuth.refreshToken, expires_at: latestAuth.expiresAt }, data.user);
       state.authChecked = true;
       ensureRealtime();
       return data.user;
@@ -5110,11 +5375,15 @@
       const setEdit = target.closest('[data-teacher-set-edit]');
       if (setEdit) {
         state.teacher.editingSetId = setEdit.getAttribute('data-teacher-set-edit');
+        state.teacher.draftReady = false;
+        state.teacher.setsError = null;
         render();
         return;
       }
       if (target.closest('#teacherSetCancel')) {
         state.teacher.editingSetId = null;
+        state.teacher.draftReady = false;
+        state.teacher.setsError = null;
         render();
         return;
       }
@@ -5145,10 +5414,15 @@
         const id = practiceStart.getAttribute('data-teacher-practice-start');
         const set = state.teacher.sets.find(s => s.id === id);
         if (set && set.items && set.items.length) {
+          const items = set.items.slice().sort(() => Math.random() - 0.5).map(item => {
+            if (set.kind !== 'quiz') return item;
+            const answers = normalizeTeacherQuizAnswers(item);
+            return { ...item, answers };
+          });
           state.teacher.practice = {
             setId: id, title: set.title, kind: set.kind,
-            items: set.items.slice().sort(() => Math.random() - 0.5),
-            index: 0, revealed: false, correct: 0,
+            items,
+            index: 0, revealed: false, correct: 0, picked: [], correctSet: [],
           };
         }
         render();
@@ -5161,12 +5435,26 @@
       const practiceOption = target.closest('[data-teacher-practice-option]');
       if (practiceOption) {
         const p = state.teacher.practice;
-        if (p && !p.revealed) {
-          const item = p.items[p.index];
+        if (p && !p.revealed && p.kind === 'quiz') {
           const chosen = Number(practiceOption.getAttribute('data-teacher-practice-option'));
-          const answer = typeof item.answer === 'number' ? item.answer : item.options.indexOf(item.answer);
-          if (chosen === answer) p.correct += 1;
+          if (!Number.isInteger(chosen)) return;
+          const picked = new Set(Array.isArray(p.picked) ? p.picked : []);
+          if (picked.has(chosen)) picked.delete(chosen); else picked.add(chosen);
+          p.picked = Array.from(picked).sort((a,b) => a-b);
+          render();
+        }
+        return;
+      }
+      if (target.closest('[data-teacher-practice-check]')) {
+        const p = state.teacher.practice;
+        if (p && !p.revealed && p.kind === 'quiz') {
+          const item = p.items[p.index];
+          const correctSet = Array.isArray(item.answers) && item.answers.length ? item.answers : normalizeTeacherQuizAnswers(item);
+          const picked = Array.isArray(p.picked) ? p.picked.slice().sort((a,b)=>a-b) : [];
+          p.correctSet = correctSet.slice().sort((a,b)=>a-b);
           p.revealed = true;
+          const same = picked.length === p.correctSet.length && picked.every((v, i) => v === p.correctSet[i]);
+          if (same) p.correct += 1;
           render();
         }
         return;
@@ -5175,7 +5463,7 @@
         const p = state.teacher.practice;
         if (p) {
           if (p.index + 1 >= p.items.length) p.items = [];
-          else { p.index += 1; p.revealed = false; }
+          else { p.index += 1; p.revealed = false; p.picked = []; p.correctSet = []; }
           if (!p.items.length) state.teacher.practice = null;
           render();
         }
@@ -5184,6 +5472,60 @@
       if (target.closest('[data-teacher-practice-stop]')) {
         state.teacher.practice = null;
         render();
+        return;
+      }
+
+      // Teacher training builder (interactive quiz/vocab editor)
+      if (target.id === 'addVocabRow') {
+        readTeacherDraftFromDom();
+        state.teacher.draftVocab = (state.teacher.draftVocab || []).concat([{ term: '', definition: '' }]);
+        render();
+        return;
+      }
+      const vocabRemove = target.closest('[data-vocab-remove]');
+      if (vocabRemove) {
+        readTeacherDraftFromDom();
+        const idx = Number(vocabRemove.getAttribute('data-vocab-remove'));
+        const rows = (state.teacher.draftVocab || []).slice();
+        if (rows.length > 1 && Number.isInteger(idx)) { rows.splice(idx, 1); state.teacher.draftVocab = rows; render(); }
+        return;
+      }
+      if (target.id === 'addQuizQuestion') {
+        readTeacherDraftFromDom();
+        state.teacher.draftQuiz = (state.teacher.draftQuiz || []).concat([{ question: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }]);
+        render();
+        return;
+      }
+      const quizRemove = target.closest('[data-quiz-remove]');
+      if (quizRemove) {
+        readTeacherDraftFromDom();
+        const idx = Number(quizRemove.getAttribute('data-quiz-remove'));
+        const qs = (state.teacher.draftQuiz || []).slice();
+        if (qs.length > 1 && Number.isInteger(idx)) { qs.splice(idx, 1); state.teacher.draftQuiz = qs; render(); }
+        return;
+      }
+      const addOpt = target.closest('[data-quiz-add-option]');
+      if (addOpt) {
+        readTeacherDraftFromDom();
+        const qIdx = Number(addOpt.getAttribute('data-quiz-add-option'));
+        const qs = (state.teacher.draftQuiz || []).slice();
+        if (qs[qIdx]) {
+          const opts = (qs[qIdx].options || []).slice();
+          if (opts.length < 8) { opts.push({ text: '', correct: false }); qs[qIdx] = { ...qs[qIdx], options: opts }; state.teacher.draftQuiz = qs; render(); }
+        }
+        return;
+      }
+      const optRemove = target.closest('[data-quiz-option-remove]');
+      if (optRemove) {
+        readTeacherDraftFromDom();
+        const parts = String(optRemove.getAttribute('data-quiz-option-remove') || '').split(':');
+        const qIdx = Number(parts[0]);
+        const oIdx = Number(parts[1]);
+        const qs = (state.teacher.draftQuiz || []).slice();
+        if (qs[qIdx] && Number.isInteger(oIdx)) {
+          const opts = (qs[qIdx].options || []).slice();
+          if (opts.length > 2) { opts.splice(oIdx, 1); qs[qIdx] = { ...qs[qIdx], options: opts }; state.teacher.draftQuiz = qs; render(); }
+        }
         return;
       }
 
@@ -5289,7 +5631,7 @@
             const accountType = String(formData.get('accountType') || (teacherPortal ? 'teacher' : 'student'));
             const data = await apiFetch('/api/auth-register', { method: 'POST', body: JSON.stringify({ name, email, password, classKey, accountType }) });
             if (data.token && data.user) {
-              saveAuth(data.token, data.user);
+              saveAuth({ token: data.token, refresh_token: data.refresh_token, expires_at: data.expires_at }, data.user);
               state.user = data.user;
               state.blocked = null;
               if (state.user.class_key && state.user.role !== 'teacher') { state.selectedClass = state.user.class_key; saveClass(state.user.class_key); }
@@ -5311,7 +5653,7 @@
             return;
           } else {
             const data = await apiFetch('/api/auth-login', { method: 'POST', body: JSON.stringify({ email, password }) });
-            saveAuth(data.token, data.user);
+            saveAuth({ token: data.token, refresh_token: data.refresh_token, expires_at: data.expires_at }, data.user);
             state.user = data.user;
             state.blocked = null;
             state.maintenance = data.maintenance || { enabled: false, message: '' };
@@ -5382,12 +5724,13 @@
         const t = state.teacher;
         const title = String(document.getElementById('teacherSetTitle')?.value || '').trim();
         const description = String(document.getElementById('teacherSetDescription')?.value || '').trim();
-        const kind = String(document.getElementById('teacherSetKind')?.value || 'vocabulary');
-        const raw = document.getElementById('teacherSetItems')?.value || '';
+        const kindSel = document.getElementById('teacherSetKind');
+        const kind = String((kindSel && kindSel.value) || t.draftKind || 'vocabulary');
         if (!title) { t.setsError = 'Введите название набора.'; render(); return; }
+        readTeacherDraftFromDom();
         let items;
         try {
-          items = parseTeacherSetItems(kind, raw);
+          items = collectTeacherSetItems(kind);
         } catch (e) {
           t.setsError = e.message;
           render();
@@ -5406,6 +5749,10 @@
           }
           t.editingSetId = null;
           t.setsError = null;
+          t.draftReady = false;
+          t.draftKind = 'vocabulary';
+          t.draftVocab = [{ term: '', definition: '' }];
+          t.draftQuiz = [{ question: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }];
           render();
         } catch (e) {
           t.setsError = e.message || 'Не удалось сохранить набор.';
@@ -5503,11 +5850,21 @@
         render();
         return;
       }
+      if (el.id === 'teacherSetKind') {
+        if (state.teacher.editingSetId) return;
+        readTeacherDraftFromDom();
+        state.teacher.draftKind = String(el.value || 'vocabulary');
+        render();
+        return;
+      }
     });
 
-    // Re-resubscribe after the tab returns from background (token/channel refresh).
+    // Keep auth alive after long background periods and resubscribe realtime.
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && state.user && !state.blocked) ensureRealtime();
+      if (document.hidden || !state.user || state.blocked) return;
+      syncSession().finally(() => {
+        if (state.user && !state.blocked) ensureRealtime();
+      });
     });
 
     // Keyboard support for reaction area

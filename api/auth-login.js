@@ -68,6 +68,8 @@ export default async function handler(req, res) {
     return json(res, 200, {
       ok: true,
       token: data.session.access_token,
+      refresh_token: data.session.refresh_token || null,
+      expires_at: data.session.expires_at || null,
       user: {
         id: user.id,
         email: user.email,

@@ -2244,6 +2244,130 @@ body.is-presentation .word-input { font-size: 26px; max-width: 520px; height: 64
   body.is-presentation .quiz-option { min-height: 64px; font-size: 20px; }
 }
 
+/* ------------------------------
+   Teacher training builder
+------------------------------ */
+.builder-block { display: grid; gap: 12px; margin-top: 4px; }
+.builder-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.builder-head-note { font-size: 12px; color: var(--ink-muted); }
+.builder-list { display: grid; gap: 10px; }
+.builder-row.vocab-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.builder-index {
+  width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-size: 12px; font-weight: 600;
+}
+.builder-question {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--surface);
+  display: grid;
+  gap: 10px;
+}
+.builder-question-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.builder-question-head .field-label { margin: 0; }
+.builder-options { display: grid; gap: 8px; }
+.builder-option {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.builder-check {
+  position: relative;
+  width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.builder-check input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.builder-check-ui {
+  width: 22px; height: 22px;
+  border-radius: 6px;
+  border: 1.5px solid #b7c3c1;
+  background: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.builder-check-ui::after {
+  content: '';
+  width: 10px; height: 6px;
+  border-left: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: rotate(-45deg) scale(0);
+  margin-top: -2px;
+  transition: transform .12s ease;
+}
+.builder-check input:checked + .builder-check-ui {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.builder-check input:checked + .builder-check-ui::after { transform: rotate(-45deg) scale(1); }
+.builder-check input:focus-visible + .builder-check-ui {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.builder-remove { color: var(--ink-muted); min-width: 36px; }
+.builder-remove:hover { color: #a33b32; }
+.practice-options-multi { display: grid; gap: 8px; }
+.practice-option-btn {
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+}
+.practice-option-mark {
+  width: 20px; height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid #c2cecc;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700;
+  color: var(--accent);
+  background: #fff;
+  flex: 0 0 auto;
+}
+.practice-option-btn.is-selected .practice-option-mark {
+  border-color: var(--accent);
+  background: var(--accent-pale, #edf4f2);
+}
+.practice-option-btn.is-correct {
+  border-color: #4d8f73;
+  background: #edf7f2;
+}
+.practice-option-btn.is-correct .practice-option-mark {
+  border-color: #4d8f73;
+  background: #4d8f73;
+  color: #fff;
+}
+.practice-option-btn.is-wrong {
+  border-color: #d7a8a2;
+  background: #fbf2f1;
+}
+.practice-option-btn.is-wrong .practice-option-mark {
+  border-color: #c66;
+  color: #b44;
+}
+@media (max-width: 700px) {
+  .builder-row.vocab-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
+  .builder-row.vocab-row input[data-vocab-def] { grid-column: 2 / 4; }
+  .builder-row.vocab-row .builder-remove { grid-column: 3; grid-row: 1; justify-self: end; }
+}
+
 /* ============ Class chat and direct messages ============ */
 .chat-layout { max-width: 900px; }
 .chat-panel .panel-body { display: flex; flex-direction: column; gap: 12px; }

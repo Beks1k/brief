@@ -277,24 +277,34 @@ function normalizeSetItems(raw, kind) {
     const options = Array.isArray(item.options)
       ? item.options.map(option => String(option ?? '').trim().slice(0, 200))
       : [];
-    if (!question || options.length < 2 || options.length > 6 || options.some(option => !option)) {
-      return { error: 'Для теста нужны вопрос и от 2 до 6 вариантов ответа.' };
+    if (!question || options.length < 2 || options.length > 8 || options.some(option => !option)) {
+      return { error: 'Для теста нужны вопрос и от 2 до 8 вариантов ответа.' };
     }
-    if (Number.isInteger(item.answer)) {
+
+    // Support multiple correct answers (answers: number[]) while staying
+    // backward-compatible with legacy single-answer items (answer: number|string).
+    let answers = [];
+    if (Array.isArray(item.answers)) {
+      answers = item.answers
+        .map(v => Number(v))
+        .filter(v => Number.isInteger(v) && v >= 0 && v < options.length);
+      answers = Array.from(new Set(answers));
+    } else if (Number.isInteger(item.answer)) {
       if (item.answer < 0 || item.answer >= options.length) {
         return { error: 'Неверный номер правильного ответа.' };
       }
-      items.push({ question, options, answer: item.answer });
-      continue;
-    }
-    if (typeof item.answer === 'string') {
+      answers = [item.answer];
+    } else if (typeof item.answer === 'string') {
       const answer = item.answer.trim().slice(0, 200);
       const index = options.indexOf(answer);
       if (index < 0) return { error: 'Правильный ответ должен совпадать с вариантом.' };
-      items.push({ question, options, answer: options[index] });
-      continue;
+      answers = [index];
     }
-    return { error: 'Укажите правильный ответ.' };
+
+    if (!answers.length) return { error: 'Укажите правильный ответ.' };
+    const normalized = { question, options, answer: answers[0] };
+    if (answers.length > 1 || Array.isArray(item.answers)) normalized.answers = answers;
+    items.push(normalized);
   }
   return { items };
 }
